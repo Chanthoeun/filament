@@ -180,9 +180,7 @@ public function table(Table $table): Table
 
 ## Modifying the base query
 
-By default, modifications to the Eloquent query performed in the `query()` method will be applied inside a scoped `where()` clause. This is to ensure that the query does not clash with any other filters that may be applied, especially those that use `orWhere()`.
-
-However, the downside of this is that the `query()` method cannot be used to modify the query in other ways, such as removing global scopes, since the base query needs to be modified directly, not the scoped query.
+Filters' `query()` callbacks run together inside a `where()` group. Group your own `orWhere()` conditions inside another `where()` callback so they do not bypass other filters.
 
 To modify the base query directly, you may use the `baseQuery()` method, passing a closure that receives the base query:
 
@@ -223,9 +221,8 @@ When `excludeWhenResolvingRecord()` is used:
 - The filter's `query()` callback is not applied when resolving records
 - The filter's `baseQuery()` callback is still applied when resolving records
 
-<Aside variant="danger">
-    Filters are controlled by the client and must not be your only tenant or ownership restriction. Apply mandatory restrictions to the resource's `getEloquentQuery()` or the table's `modifyQueryUsing()`, and authorize operations separately. `excludeWhenResolvingRecord()` only changes record resolution; it must not remove your application's authorization boundary.
-</Aside>
+> [!CAUTION]
+> Filters are controlled by the client and must not be your only tenant or ownership restriction. Apply mandatory restrictions to the resource's `getEloquentQuery()` or the table's `modifyQueryUsing()`, and authorize operations separately. `excludeWhenResolvingRecord()` only changes record resolution; it must not remove your application's authorization boundary.
 
 ## Customizing the filters trigger action
 

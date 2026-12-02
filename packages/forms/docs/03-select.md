@@ -41,6 +41,40 @@ Select::make('status')
 
 <AutoScreenshot name="forms/fields/select/javascript" alt="JavaScript select" />
 
+### Customizing the loading placeholder
+
+The JavaScript select displays a loading placeholder while its JavaScript is loaded and initialized. Native selects do not display this placeholder. You may customize it using `loadingPlaceholder()`, passing a Blade view or an `Htmlable` instance, such as an `HtmlString` containing trusted HTML:
+
+```php
+use Filament\Forms\Components\Select;
+
+Select::make('status')
+    ->options([
+        'draft' => 'Draft',
+        'published' => 'Published',
+    ])
+    ->native(false)
+    ->loadingPlaceholder(fn () => view('forms.select-loading-placeholder'))
+```
+
+<UtilityInjection set="formFields">As well as allowing a static value, the `loadingPlaceholder()` method also accepts a function to dynamically calculate it. You can inject various utilities into the function as parameters.</UtilityInjection>
+
+This placeholder is separate from the [`loadingMessage()`](#setting-a-custom-loading-message) shown while the select's options are loading.
+
+Keep your placeholder HTML decorative and noninteractive. Filament hides it from assistive technologies and supplies an accessible loading status in the surrounding wrapper. If the JavaScript fails to load or initialize, the placeholder remains visible.
+
+To customize the placeholder for all JavaScript selects, use [`Select::configureUsing()`](overview#global-settings) in a service provider's `boot()` method:
+
+```php
+use Filament\Forms\Components\Select;
+
+Select::configureUsing(function (Select $select): void {
+    $select->loadingPlaceholder(fn () => view('forms.select-loading-placeholder'));
+});
+```
+
+You may call `loadingPlaceholder(null)` on an individual select to restore the default loading placeholder.
+
 ## Searching options
 
 You may enable a search input to allow easier access to many options, using the `searchable()` method:
@@ -333,18 +367,17 @@ Select::make('technologies')
     ->relationship(titleAttribute: 'name')
 ```
 
-<Aside variant="warning">
-    When using `disabled()` with `multiple()` and `relationship()`, ensure that `disabled()` is called before `relationship()`. This ensures that the `saved()` call from `disabled()` is not applied after the `relationship()` configuration:
-
-    ```php
-    use Filament\Forms\Components\Select;
-
-    Select::make('technologies')
-        ->multiple()
-        ->disabled()
-        ->relationship(titleAttribute: 'name')
-    ```
-</Aside>
+> [!WARNING]
+> When using `disabled()` with `multiple()` and `relationship()`, ensure that `disabled()` is called before `relationship()`. This ensures that the `saved()` call from `disabled()` is not applied after the `relationship()` configuration:
+>
+> ```php
+> use Filament\Forms\Components\Select;
+>
+> Select::make('technologies')
+>     ->multiple()
+>     ->disabled()
+>     ->relationship(titleAttribute: 'name')
+> ```
 
 ### Searching relationship options across multiple columns
 
@@ -414,6 +447,9 @@ Select::make('author_id')
 ```
 
 <UtilityInjection set="formFields" extras="Query;;Illuminate\Database\Eloquent\Builder;;$query;;The Eloquent query builder to modify.||Search;;?string;;$search;;The current search input value, if the field is searchable.">The `modifyQueryUsing` argument can inject various utilities into the function as parameters.</UtilityInjection>
+
+> [!NOTE]
+> Group any `orWhere()` conditions inside a `where()` callback so the query's other conditions still apply. If you return a new query, keep the relationship's existing constraints. If you select specific columns, include the related key. The default lookup rejects an option whose key does not match the selected value, but does not fix the query itself.
 
 ### Customizing the relationship option labels
 
@@ -485,9 +521,8 @@ Select::make('author_id')
 
 <UtilityInjection set="formFields" extras="Schema;;Filament\Schemas\Schema;;$schema;;The schema object for the form in the modal.">As well as allowing a static value, the `createOptionForm()` method also accepts a function to dynamically calculate it. You can inject various utilities into the function as parameters.</UtilityInjection>
 
-<Aside variant="warning">
-    Creating an option does not automatically check the related model's `create()` policy, even when the select is used in a resource form. [Authorize the option action](#authorizing-option-actions) separately from the parent resource.
-</Aside>
+> [!WARNING]
+> Creating an option does not automatically check the related model's `create()` policy, even when the select is used in a resource form. [Authorize the option action](#authorizing-option-actions) separately from the parent resource.
 
 <AutoScreenshot name="forms/fields/select/create-option" alt="Select with create option button" />
 
@@ -536,9 +571,8 @@ Select::make('author_id')
 
 To use the same form schema for creating and editing options, use `manageOptionForm()`.
 
-<Aside variant="warning">
-    Editing an option does not automatically check the selected record's `view()` or `update()` policy. [Authorize the option action](#authorizing-option-actions) before its modal is filled, not only when saving changes.
-</Aside>
+> [!WARNING]
+> Editing an option does not automatically check the selected record's `view()` or `update()` policy. [Authorize the option action](#authorizing-option-actions) before its modal is filled, not only when saving changes.
 
 <AutoScreenshot name="forms/fields/select/edit-option" alt="Select with edit option button" />
 
@@ -627,7 +661,7 @@ When customizing persistence with `createOptionUsing()` or `updateOptionUsing()`
 
 The selected ID is client-controlled form state. Use the [`relationship()` query's `modifyQueryUsing` argument](#customizing-the-relationship-query) to apply tenant or ownership restrictions when resolving the record for editing. A parent resource's query restrictions do not automatically scope the related model, and allowing a record to be selected does not authorize editing it.
 
-Relationship queries retain the related model's global scopes. However, without `modifyQueryUsing`, an already-loaded selected relationship may be reused without querying its current scopes again. Use `modifyQueryUsing` if these restrictions must be reapplied. See [Eloquent model restoration in Livewire](../advanced/security#understanding-eloquent-model-restoration-in-livewire) for more information.
+Relationship queries retain the related model's global scopes. Filament queries the selected relationship again when validating the field or when a mounted action belonging to the field resolves the selected record, so current global scopes are applied at those boundaries. This includes the edit option action and custom prefix or suffix actions. Other label lookups may reuse an already-loaded relationship for display. See [Eloquent model restoration in Livewire](../advanced/security#understanding-eloquent-model-restoration-in-livewire) for more information.
 
 ### Handling `MorphTo` relationships
 
@@ -687,15 +721,16 @@ MorphToSelect::make('commentable')
     ])
 ```
 
-<Aside variant="warning">
-    If `$team` is stored in a public Livewire property, Filament does not re-query or authorize it on later requests. Re-query and authorize the team before using it to scope the options, including any tenant or ownership restrictions your application requires. See [Eloquent model restoration in Livewire](../advanced/security#understanding-eloquent-model-restoration-in-livewire) for more information.
-</Aside>
+> [!WARNING]
+> If `$team` is stored in a public Livewire property, Filament does not re-query or authorize it on later requests. Re-query and authorize the team before using it to scope the options, including any tenant or ownership restrictions your application requires. See [Eloquent model restoration in Livewire](../advanced/security#understanding-eloquent-model-restoration-in-livewire) for more information.
 
 <UtilityInjection set="formFields" extras="Eloquent query builder;;Illuminate\Database\Eloquent\Builder;;$query;;The query builder to modify.">The `modifyOptionsQueryUsing()` method can inject various utilities into the function as parameters.</UtilityInjection>
 
-<Aside variant="tip">
-    Many of the same options in the select field are available for `MorphToSelect`, including `searchable()`, `preload()`, `native()`, `allowHtml()`, and `optionsLimit()`.
-</Aside>
+> [!NOTE]
+> Group any `orWhere()` conditions inside a `where()` callback so the query's other conditions still apply. If you return a new query, keep the relationship's existing constraints. If you select specific columns, include the related key. The default lookup rejects an option whose key does not match the selected value, but does not fix the query itself.
+
+> [!TIP]
+> Many of the same options in the select field are available for `MorphToSelect`, including `searchable()`, `preload()`, `native()`, `allowHtml()`, and `optionsLimit()`.
 
 #### Customizing the morph select fields
 
@@ -812,9 +847,8 @@ Select::make('technology')
     ->allowHtml()
 ```
 
-<Aside variant="danger">
-    Be aware that you will need to ensure that the HTML is safe to render, otherwise your application will be vulnerable to XSS attacks.
-</Aside>
+> [!CAUTION]
+> Be aware that you will need to ensure that the HTML is safe to render, otherwise your application will be vulnerable to XSS attacks.
 
 <AutoScreenshot name="forms/fields/select/html-labels" alt="Select with HTML option labels" />
 
@@ -1043,6 +1077,9 @@ ModalTableSelect::make('category_id')
     ->tableConfiguration(CategoriesTable::class)
 ```
 
+> [!NOTE]
+> When customizing the `relationship()` query, group any `orWhere()` conditions inside a `where()` callback so the query's other conditions still apply. If you return a new query, keep the relationship's existing constraints. If you select specific columns, include the related key. The default lookup rejects an option whose key does not match the selected value, but does not fix the query itself.
+
 You can also use the `multiple()` method with a multiple relationship such as `BelongsToMany`:
 
 ```php
@@ -1185,25 +1222,24 @@ class ProductsTable
 }
 ```
 
-<Aside variant="danger">
-    Filtering the table's query using `modifyQueryUsing()` or `tableArguments()` is **presentational** — it only affects which records are displayed in the table for selection. It is **not** a security boundary: a user who tampers with the submitted form state can select a record that was excluded from the visible table, and it will still pass validation and be saved.
-
-    To restrict which records may actually be selected and saved, scope the field's relationship query instead, using the `modifyQueryUsing` argument of the [`relationship()` method](#customizing-the-relationship-query). Filament validates submitted values against that query, so records outside it are rejected:
-
-    ```php
-    use Filament\Forms\Components\ModalTableSelect;
-    use Illuminate\Database\Eloquent\Builder;
-
-    ModalTableSelect::make('products')
-        ->relationship(
-            name: 'products',
-            titleAttribute: 'name',
-            modifyQueryUsing: fn (Builder $query) => $query->whereBelongsTo(auth()->user()),
-        )
-        ->multiple()
-        ->tableConfiguration(ProductsTable::class)
-    ```
-</Aside>
+> [!CAUTION]
+> Filtering the table's query using `modifyQueryUsing()` or `tableArguments()` is **presentational** — it only affects which records are displayed in the table for selection. It is **not** a security boundary: a user who tampers with the submitted form state can select a record that was excluded from the visible table, and it will still pass validation and be saved.
+>
+> To restrict which records may actually be selected and saved, scope the field's relationship query instead, using the `modifyQueryUsing` argument of the [`relationship()` method](#customizing-the-relationship-query). Filament validates submitted values against that query, so records outside it are rejected:
+>
+> ```php
+> use Filament\Forms\Components\ModalTableSelect;
+> use Illuminate\Database\Eloquent\Builder;
+>
+> ModalTableSelect::make('products')
+>     ->relationship(
+>         name: 'products',
+>         titleAttribute: 'name',
+>         modifyQueryUsing: fn (Builder $query) => $query->whereBelongsTo(auth()->user()),
+>     )
+>     ->multiple()
+>     ->tableConfiguration(ProductsTable::class)
+> ```
 
 ## Select validation
 
@@ -1213,9 +1249,8 @@ As well as all rules listed on the [validation](validation) page, there are addi
 
 The [`in()`](validation#in) rule ensures that users cannot select an option that is not in the list of options. This is an important rule for data integrity purposes, so Filament applies it by default to all select fields.
 
-<Aside variant="warning">
-    Selected option validation is crucial, so we strongly suggest that you [write automated tests](../testing/testing-schemas#testing-form-validation) for your forms to ensure that the validation works as expected.
-</Aside>
+> [!WARNING]
+> Selected option validation is crucial, so we strongly suggest that you [write automated tests](../testing/testing-schemas#testing-form-validation) for your forms to ensure that the validation works as expected.
 
 Since there are many ways for a select field to populate its options, and in many cases the options are not all loaded into the select by default and require searching to retrieve them, Filament uses the presence of a valid "option label" to determine whether the selected value exists. It also checks if that option is [disabled](#disabling-specific-options) or not.
 

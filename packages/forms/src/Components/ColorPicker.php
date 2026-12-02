@@ -2,6 +2,7 @@
 
 namespace Filament\Forms\Components;
 
+use BackedEnum;
 use Closure;
 use Filament\Actions\Action;
 use Filament\Support\Components\Contracts\HasEmbeddedView;
@@ -14,12 +15,35 @@ class ColorPicker extends Field implements Contracts\HasAffixes, HasEmbeddedView
 {
     use Concerns\HasAffixes;
     use Concerns\HasExtraInputAttributes;
+    use Concerns\HasLoadingPlaceholder;
     use Concerns\HasPlaceholder;
     use HasExtraAlpineAttributes;
 
     protected ?string $publishedViewOverrideCheckPath = 'filament-forms::components.color-picker';
 
     protected string | Closure $format = 'hex';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->string();
+    }
+
+    public function mutateStateForValidation(mixed $state): mixed
+    {
+        // `parent::` only converts enums to their value after this, so convert integer-backed enums here.
+        // Custom validation mutations must still receive the original enum.
+        if ((! $this->mutateStateForValidationUsing) && ($state instanceof BackedEnum) && is_int($state->value)) {
+            $state = $state->value;
+        }
+
+        if (is_int($state) || is_float($state)) {
+            $state = (string) $state;
+        }
+
+        return parent::mutateStateForValidation($state);
+    }
 
     public function format(string | Closure $format): static
     {
@@ -59,6 +83,12 @@ class ColorPicker extends Field implements Contracts\HasAffixes, HasEmbeddedView
     public function getFormat(): string
     {
         return $this->evaluate($this->format);
+    }
+
+    public function shouldRenderRequiredMarkDescription(): bool
+    {
+        return parent::shouldRenderRequiredMarkDescription()
+            && (! ($this->isRequired() && (! $this->isDisabled())));
     }
 
     public function toEmbeddedHtml(): string
@@ -139,6 +169,10 @@ class ColorPicker extends Field implements Contracts\HasAffixes, HasEmbeddedView
         ob_start(); ?>
 
         <div
+            x-bind:inert="isLoading"
+            x-bind:aria-hidden="isLoading"
+            inert
+            aria-hidden="true"
             x-load
             x-load-src="<?= e($alpineComponentSrc) ?>"
             x-data="colorPickerFormComponent({
@@ -154,7 +188,7 @@ class ColorPicker extends Field implements Contracts\HasAffixes, HasEmbeddedView
             x-on:keydown.esc="isOpen() && $event.stopPropagation()"
             x-on:focusout="if (isOpen() && ! $el.contains($event.relatedTarget)) $refs.panel.close()"
             wire:key="<?= e($livewireKey) ?>.<?= substr(md5(serialize([$isDisabled])), 0, 64) ?>"
-            <?= $this->getExtraAlpineAttributeBag()->class(['fi-input-wrp-content'])->toHtml() ?>
+            <?= $this->getExtraAlpineAttributeBag()->class(['fi-input-wrp-content', 'fi-async-component-content'])->toHtml() ?>
         >
             <input
                 x-on:focus="$refs.panel.open($refs.input)"
@@ -188,7 +222,10 @@ class ColorPicker extends Field implements Contracts\HasAffixes, HasEmbeddedView
             </div>
         </div>
 
-        <?php $slotHtml = ob_get_clean();
+        <?php $slotHtml = $this->wrapAsyncComponentHtml(
+            ob_get_clean(),
+            key: $livewireKey . '.' . md5(serialize([$isDisabled])),
+        );
 
         return $this->wrapEmbeddedHtml(
             $this->wrapInputHtml(

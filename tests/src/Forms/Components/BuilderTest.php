@@ -3,7 +3,9 @@
 use Filament\Actions\Action;
 use Filament\Actions\Testing\TestAction;
 use Filament\Forms\Components\Builder;
+use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
@@ -907,6 +909,50 @@ describe('action modifier callbacks', function (): void {
     });
 });
 
+describe('item action descriptions', function (): void {
+    it('describes each item action with the position of its item', function (bool $isNested): void {
+        $builder = Builder::make('content')
+            ->blocks([
+                Builder\Block::make('paragraph')->schema([TextInput::make('text')]),
+            ])
+            ->blockPreviews()
+            ->cloneable()
+            ->extraItemActions([Action::make('flag')->icon('heroicon-m-flag')]);
+        $items = [
+            'first' => ['type' => 'paragraph', 'data' => ['text' => 'Alpha']],
+            'second' => ['type' => 'paragraph', 'data' => ['text' => 'Beta']],
+        ];
+
+        $html = Schema::make(Livewire::make())
+            ->components([$isNested ? Repeater::make('groups')->schema([$builder])->deletable(false)->reorderable(false) : $builder])
+            ->fill($isNested ? ['groups' => ['one' => ['content' => $items], 'two' => ['content' => $items]]] : ['content' => $items])
+            ->toHtml();
+
+        $document = new DOMDocument;
+        $previous = libxml_use_internal_errors(true);
+        $document->loadHTML('<meta charset="UTF-8">' . $html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+        $xpath = new DOMXPath($document);
+
+        foreach (['flag', 'clone', 'delete', 'edit'] as $actionName) {
+            $buttons = $xpath->query('//button[@*[name() = "wire:click" and starts-with(., "mountAction(\'' . $actionName . '\'")]]');
+
+            expect($buttons->length)->toBe($isNested ? 4 : 2);
+            $descriptionIds = [];
+
+            foreach ($buttons as $index => $button) {
+                $descriptionIds[] = $descriptionId = $button->getAttribute('aria-describedby');
+                $description = $xpath->query('//*[@id="' . $descriptionId . '"]')->item(0);
+
+                expect($description?->textContent)->toBe('Paragraph, position ' . (($index % 2) + 1) . ' of 2');
+            }
+
+            expect(array_unique($descriptionIds))->toHaveCount($buttons->length);
+        }
+    })->with(['standalone' => false, 'nested' => true]);
+});
+
 describe('block labels', function (): void {
     it('injects the `$index` of the item into the `Block::label()` `Closure`', function (): void {
         $block = Builder\Block::make('content')
@@ -1112,6 +1158,25 @@ describe('UUID generation', function (): void {
         expect($builder->generateUuid())->toBe('items-key');
         expect($builder->generateUuid())->toBe('items-key');
     });
+
+    it('adds a block when a custom UUID callback returns an unsafe key', function (): void {
+        $builder = Builder::make('items')
+            ->generateUuidUsing(static fn (): string => 'unsafe.key')
+            ->blocks([
+                Builder\Block::make('paragraph')->schema([TextInput::make('text')->default('Added block')]),
+            ]);
+
+        Schema::make(Livewire::make()->data(['items' => []]))
+            ->statePath('data')
+            ->components([$builder])
+            ->getComponents();
+
+        $builder->getAddAction()->schemaComponent($builder)->call(['arguments' => ['block' => 'paragraph']]);
+
+        expect(array_values($builder->getRawState()))->toBe([
+            ['type' => 'paragraph', 'data' => ['text' => 'Added block']],
+        ]);
+    });
 });
 
 describe('state hydration', function (): void {
@@ -1196,6 +1261,82 @@ describe('item schemas', function (): void {
             ->and(array_keys($items))->toBe(array_keys($builder->getRawState()))
             ->and(array_values($items)[0])->toBeInstanceOf(Schema::class);
     });
+
+    it('validates and dehydrates blocks whose keys would otherwise resolve to the wrong state path', function (string $unsafeItemKey): void {
+        $builder = Builder::make('content')
+            ->blocks([
+                Builder\Block::make('one')
+                    ->schema([
+                        TextInput::make('url')
+                            ->url()
+                            ->required(),
+                        Toggle::make('is_verified')
+                            ->disabled(),
+                    ]),
+            ]);
+
+        $schema = Schema::make(Livewire::make()->data([
+            'content' => [
+                'a' => [
+                    'type' => 'one',
+                    'data' => [
+                        'url' => 'https://filamentphp.com',
+                        'is_verified' => false,
+                    ],
+                ],
+                $unsafeItemKey => [
+                    'type' => 'one',
+                    'data' => [
+                        'url' => 'javascript:alert(1)',
+                        'is_verified' => true,
+                    ],
+                ],
+            ],
+        ]))
+            ->statePath('data')
+            ->components([$builder]);
+
+        $schema->getComponents();
+
+        $builder->getItems();
+
+        $itemKeys = array_keys($builder->getRawState());
+        $unsafeItemKeyReplacement = $itemKeys[1];
+
+        expect($itemKeys[0])->toBe('a')
+            ->and(Str::isUuid($unsafeItemKeyReplacement))->toBeTrue();
+
+        try {
+            $schema->getState();
+        } catch (ValidationException $exception) {
+            expect($exception->errors())->toHaveKey("data.content.{$unsafeItemKeyReplacement}.data.url");
+        }
+
+        expect(isset($exception))->toBeTrue();
+
+        $items = $builder->getRawState();
+        $items[$unsafeItemKeyReplacement]['data']['url'] = 'https://example.com';
+        $builder->rawState($items);
+
+        expect($schema->getState())->toBe([
+            'content' => [
+                [
+                    'type' => 'one',
+                    'data' => ['url' => 'https://filamentphp.com'],
+                ],
+                [
+                    'type' => 'one',
+                    'data' => ['url' => 'https://example.com'],
+                ],
+            ],
+        ]);
+    })->with([
+        'state-path sanitization collision' => ['a"'],
+        'blank state path' => [' '],
+        'character reference' => ['key&#39;value'],
+        'embedded backslash' => ['key\\value'],
+        'template expression' => ['key${globalThis[99]=true}'],
+    ]);
 
     it('updates item schemas after the state changes', function (): void {
         $items = [
@@ -1802,7 +1943,7 @@ describe('browser interactions', function (): void {
         $mediaGroup = '[data-testid="builder"] [role="group"][aria-label="Media"]';
         $searchInput = '[data-testid="builder"] input[type="text"][aria-label][placeholder]';
 
-        $page = visit('/builder-searchable-test?grouped=1')
+        $page = visit('/builder-searchable-browser-test?grouped=1')
             ->assertPresent('[data-testid="builder"]');
 
         $page->page()->locator('[data-testid="add-block"][aria-expanded="false"]')->click();
@@ -1812,7 +1953,7 @@ describe('browser interactions', function (): void {
             ->assertVisible($mediaGroup)
             ->assertNoAccessibilityIssues();
 
-        visit('/builder-searchable-test?grouped=1')->inDarkMode()
+        visit('/builder-searchable-browser-test?grouped=1')->inDarkMode()
             ->click('[data-testid="add-block"][aria-expanded="false"]')
             ->assertVisible($contentGroup)
             ->assertNoAccessibilityIssues();
@@ -1843,7 +1984,7 @@ describe('browser interactions', function (): void {
     it('keeps blocks collapsed and preserves keyboard focus when reordering', function (string $renderMode): void {
         Artisan::call('filament:assets');
         $this->actingAs(User::factory()->create());
-        $url = '/builder-test?reordering=1&full=' . (int) ($renderMode === 'full') . '&ancestor=' . (int) ($renderMode === 'ancestor');
+        $url = '/builder-browser-test?reordering=1&full=' . (int) ($renderMode === 'full') . '&ancestor=' . (int) ($renderMode === 'ancestor');
         $page = visit($url);
         $firstParagraph = ':nth-match([data-testid="paragraph-text"], 1)';
         $secondParagraph = ':nth-match([data-testid="paragraph-text"], 2)';
@@ -1891,7 +2032,7 @@ describe('browser interactions', function (): void {
     it('provides accessible non-tabbable move actions for collapsed blocks', function (string $renderMode): void {
         Artisan::call('filament:assets');
         $this->actingAs(User::factory()->create());
-        $url = '/builder-test?reordering=1&screenReader=1&full=' . (int) ($renderMode === 'full') . '&ancestor=' . (int) ($renderMode === 'ancestor');
+        $url = '/builder-browser-test?reordering=1&screenReader=1&full=' . (int) ($renderMode === 'full') . '&ancestor=' . (int) ($renderMode === 'ancestor');
         $page = visit($url);
         $controls = '[data-testid="builder"] [data-reorder-direction]';
         $page->assertPresent('[data-testid="builder"]')
@@ -1919,7 +2060,7 @@ describe('browser interactions', function (): void {
         $firstParagraph = ':nth-match([data-testid="paragraph-text"], 1)';
         $secondParagraph = ':nth-match([data-testid="paragraph-text"], 2)';
         $heading = '[data-testid="heading-title"]';
-        $page = visit('/builder-test')
+        $page = visit('/builder-browser-test')
             ->assertPresent('[data-testid="builder"]')
             ->assertNotPresent($paragraph);
 
@@ -1970,7 +2111,7 @@ describe('browser interactions', function (): void {
         $addBlockAction = '[data-testid="add-block"]';
         $noSearchResultsMessage = '[data-testid="builder"] [role="status"]:not([aria-atomic="true"])';
         $searchInput = '[data-testid="builder"] input[type="text"][aria-label][placeholder]';
-        $page = visit('/builder-searchable-test');
+        $page = visit('/builder-searchable-browser-test');
 
         $page
             ->assertPresent('[data-testid="builder"]')
@@ -2025,7 +2166,7 @@ describe('browser interactions', function (): void {
 
         $searchInput = '[data-testid="debounced-builder"] input[type="text"][aria-label][placeholder]';
 
-        $page = visit('/builder-searchable-test')
+        $page = visit('/builder-searchable-browser-test')
             ->assertPresent('[data-testid="debounced-builder"]');
 
         $page->page()->locator('[data-testid="add-debounced-block"][aria-expanded="false"]')->click();
@@ -2049,7 +2190,7 @@ describe('browser interactions', function (): void {
         $modal = '[data-testid="builder-modal"]';
         $addBlockAction = '[data-testid="add-modal-block"]';
         $searchInput = '[data-testid="modal-builder"] .fi-fo-builder-block-picker-search-ctn input';
-        $page = visit('/builder-searchable-test');
+        $page = visit('/builder-searchable-browser-test');
 
         $page
             ->click('[data-testid="modal-builder-trigger"]')
@@ -2088,7 +2229,7 @@ describe('browser interactions', function (): void {
         $this->actingAs(User::factory()->create());
 
         $searchInput = '[data-testid="builder"] .fi-fo-builder-block-picker-search-ctn input';
-        $page = visit('/builder-searchable-test');
+        $page = visit('/builder-searchable-browser-test');
 
         $page->assertPresent('[data-testid="builder"]');
 
@@ -2123,7 +2264,7 @@ describe('browser interactions', function (): void {
         $endPicker = '[data-testid="builder"] > .fi-fo-builder-block-picker';
         $betweenPicker = '[data-testid="builder"] .fi-fo-builder-add-between-items-ctn';
 
-        $page = visit('/builder-searchable-test')
+        $page = visit('/builder-searchable-browser-test')
             ->assertPresent('[data-testid="builder"]');
 
         $page->page()->locator('[data-testid="add-block"][aria-expanded="false"]')->click();
@@ -2164,7 +2305,7 @@ describe('browser interactions', function (): void {
         $this->actingAs(User::factory()->create());
 
         $searchInput = '[data-testid="builder"] .fi-fo-builder-block-picker-search-ctn input';
-        $page = visit('/builder-searchable-test')
+        $page = visit('/builder-searchable-browser-test')
             ->click('[data-testid="update-blocks"]');
 
         $page->page()->locator('[data-testid="add-block"][aria-expanded="false"]')->click();
@@ -2191,7 +2332,7 @@ describe('browser interactions', function (): void {
         $this->actingAs(User::factory()->create());
 
         $searchInput = '[data-testid="builder"] .fi-fo-builder-block-picker-search-ctn input';
-        $page = visit('/builder-searchable-test?empty=1&limited=1')
+        $page = visit('/builder-searchable-browser-test?empty=1&limited=1')
             ->assertPresent('[data-testid="builder"]')
             ->assertNotPresent($searchInput);
 
@@ -2228,7 +2369,7 @@ describe('browser interactions', function (): void {
 
         $searchInput = '[data-testid="builder"] .fi-fo-builder-block-picker-search-ctn input';
         $option = '[data-testid="builder"] [data-block-label="video"]';
-        $page = visit('/builder-searchable-test');
+        $page = visit('/builder-searchable-browser-test');
 
         $page->assertPresent('[data-testid="builder"]');
 
@@ -2255,7 +2396,7 @@ describe('browser interactions', function (): void {
 
         $this->actingAs(User::factory()->create());
 
-        $page = visit('/builder-searchable-test?notSearchable=' . (int) (! $isSearchable))
+        $page = visit('/builder-searchable-browser-test?notSearchable=' . (int) (! $isSearchable))
             ->assertPresent('[data-testid="builder"]');
 
         $page->page()->locator('[data-testid="add-block"][aria-expanded="false"]')->click();

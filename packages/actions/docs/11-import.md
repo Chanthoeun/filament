@@ -17,13 +17,11 @@ php artisan migrate
 
 If you'd like to receive import notifications in a panel, you can enable them in the [panel configuration](../notifications/database-notifications#enabling-database-notifications-in-a-panel).
 
-<Aside variant="info">
-    If you're using PostgreSQL, make sure that the `data` column in the notifications migration is using `json()`: `$table->json('data')`.
-</Aside>
+> [!NOTE]
+> If you're using PostgreSQL, make sure that the `data` column in the notifications migration is using `json()`: `$table->json('data')`.
 
-<Aside variant="info">
-    If you're using UUIDs for your `User` model, make sure that your `notifiable` column in the notifications migration is using `uuidMorphs()`: `$table->uuidMorphs('notifiable')`.
-</Aside>
+> [!NOTE]
+> If you're using UUIDs for your `User` model, make sure that your `notifiable` column in the notifications migration is using `uuidMorphs()`: `$table->uuidMorphs('notifiable')`.
 
 You may use the `ImportAction` like so:
 
@@ -178,9 +176,8 @@ Empty cells are not validated against the enum, so users may leave an optional c
 
 The backing values of the enum are also used as the [example CSV data](#providing-example-csv-data) for the column, so the user can see which values are accepted without you listing them by hand. Passing `examples()` yourself overrides this, and passing an empty array prevents example rows from being generated for that column.
 
-<Aside variant="info">
-    If the column [handles multiple values](#handling-multiple-values-in-a-single-column), each item in the array is validated against the enum.
-</Aside>
+> [!NOTE]
+> If the column [handles multiple values](#handling-multiple-values-in-a-single-column), each item in the array is validated against the enum.
 
 <UtilityInjection set="importColumns">As well as allowing a static value, the `enum()` method also accepts a function to dynamically calculate it. You can inject various utilities into the function as parameters.</UtilityInjection>
 
@@ -210,9 +207,8 @@ ImportColumn::make('price')
 
 In this example, we pass in a function that is used to cast the `$state`. This function removes any non-numeric characters from the string, casts it to a float, and rounds it to two decimal places.
 
-<Aside variant="info">
-    If a column is not [required by validation](#validating-csv-data), and it is empty, it will not be cast.
-</Aside>
+> [!NOTE]
+> If a column is not [required by validation](#validating-csv-data), and it is empty, it will not be cast.
 
 Filament also ships with some built-in casting methods:
 
@@ -447,9 +443,8 @@ ImportColumn::make('skus')
 
 ## Updating existing records when importing
 
-<Aside variant="danger">
-    Importing does not automatically check model policies. Add [per-record authorization](#per-record-authorization) when users should only be able to update certain records.
-</Aside>
+> [!CAUTION]
+> Importing does not automatically check model policies. Add [per-record authorization](#per-record-authorization) when users should only be able to update certain records.
 
 When generating an importer class, you will see this `resolveRecord()` method:
 
@@ -624,7 +619,7 @@ By default, the `imports` table has a `user_id` column. That column is constrain
 $table->foreignId('user_id')->constrained()->cascadeOnDelete();
 ```
 
-In the `Import` model, the `user()` relationship is defined as a `BelongsTo` relationship to the `App\Models\User` model. If the `App\Models\User` model does not exist, or you want to use a different one, you can bind a new `Authenticatable` model to the container in a service provider's `register()` method:
+By default, the `Import` model's `user()` relationship is a `BelongsTo` relationship to `App\Models\User`. To use a different owner model, bind it to `Illuminate\Contracts\Auth\Authenticatable` in a service provider's `register()` method:
 
 ```php
 use App\Models\Admin;
@@ -632,6 +627,8 @@ use Illuminate\Contracts\Auth\Authenticatable;
 
 $this->app->bind(Authenticatable::class, Admin::class);
 ```
+
+If your application uses multiple authenticatable models, we recommend using a [polymorphic user relationship](#using-a-polymorphic-user-relationship) instead, even if only one model can own imports.
 
 If your authenticatable model uses a different table to `users`, you should pass that table name to `constrained()`:
 
@@ -641,7 +638,7 @@ $table->foreignId('user_id')->constrained('admins')->cascadeOnDelete();
 
 ### Using a polymorphic user relationship
 
-If you want to associate imports with multiple user models, you can use a polymorphic `MorphTo` relationship instead. To do this, you need to replace the `user_id` column in the `imports` table:
+A polymorphic `MorphTo` relationship stores the owner model type on each import, allowing imports to belong to different user models. To use it, replace the `user_id` column in the `imports` table with morph columns:
 
 ```php
 $table->morphs('user');
@@ -685,9 +682,8 @@ ImportAction::make()
 
 <UtilityInjection set="actions">As well as allowing a static value, the `chunkSize()` method also accepts a function to dynamically calculate it. You can inject various utilities into the function as parameters.</UtilityInjection>
 
-<Aside variant="tip">
-    If you are encountering memory or timeout issues when importing large CSV files, you may wish to reduce the chunk size.
-</Aside>
+> [!TIP]
+> If you are encountering memory or timeout issues when importing large CSV files, you may wish to reduce the chunk size.
 
 ## Setting the CSV encoding
 
@@ -722,6 +718,8 @@ ImportAction::make()
 <UtilityInjection set="actions">As well as allowing a static value, the `csvDelimiter()` method also accepts a function to dynamically calculate it. You can inject various utilities into the function as parameters.</UtilityInjection>
 
 You can only specify a single character, otherwise an exception will be thrown.
+
+Filament reads and writes CSV using doubled double quotes inside quoted fields, with PHP's proprietary backslash escape disabled. If you use a custom League CSV reader or writer to exchange CSV with Filament, call `setEscape('')` on it.
 
 ## Changing the column header offset
 
@@ -1101,19 +1099,26 @@ public function view(User $user, Import $import): bool
 
 ## Security
 
+### Rechecking panel access
+
+For queued imports started while a Filament panel is current, Filament restores the originating panel and importing user and rechecks `canAccessPanel()` before processing each chunk. If the user no longer has access, the chunk fails without processing its rows. As with panel authentication, users who do not implement `FilamentUser` are only allowed in the `local` environment.
+
+Tenant-aware panel imports with a current tenant additionally recheck `canAccessTenant()`, as described in [importing tenant-aware records](#importing-tenant-aware-records). Imports started outside a Filament panel do not receive either of these panel checks.
+
+If your application needs additional authorization revocation checks, add [custom importer job middleware](#customizing-the-import-job-middleware).
+
 ### Per-record authorization
 
 The import system does not perform per-record authorization checks when creating or updating records. Each row from the CSV is processed by the importer's `resolveRecord()`, `fillRecord()`, and `saveRecord()` methods without consulting your application's [Laravel policies](https://laravel.com/docs/authorization#creating-policies). This means that if a user is allowed to trigger an import, they can create or update any record that the importer supports, regardless of whether they would normally be authorized to do so through your application's UI.
 
 If you need per-record authorization during import, you should add checks in your importer's [lifecycle hooks](#lifecycle-hooks), such as `beforeCreate()` or `beforeUpdate()`, to authorize the current user against the record.
 
-<Aside variant="danger">
-    If your application allows untrusted users to trigger imports, you should implement per-record authorization checks to prevent unauthorized record creation or modification.
-</Aside>
+> [!CAUTION]
+> If your application allows untrusted users to trigger imports, you should implement per-record authorization checks to prevent unauthorized record creation or modification.
 
 ### Importing tenant-aware records
 
-When you start an import using `ImportAction` in a tenant-aware panel with a current tenant, Filament restores that panel and tenant for each import chunk. This applies the resources' tenant global scopes and new-record association. Each chunk checks that the tenant still exists and the importing user can still access it.
+When you start an import using `ImportAction` in a tenant-aware panel with a current tenant, Filament restores that panel and tenant for each import chunk. This applies the resources' tenant global scopes and new-record association. In addition to rechecking `canAccessPanel()`, each chunk checks that the tenant still exists and the importing user can still access it using `canAccessTenant()`. If either access check is denied, the chunk fails without processing its rows.
 
 This does not apply custom `Resource::getEloquentQuery()` restrictions or replace [per-record authorization](#per-record-authorization). Models without a tenant-scoped resource in the panel, queries that remove tenant scopes, and imports started outside this context need your own tenant constraints and associations.
 
@@ -1123,7 +1128,7 @@ The restored context covers row processing and importer lifecycle hooks, not cus
 
 When rows fail validation during import, Filament compiles them into a downloadable CSV for the user to review. This failure CSV contains the original data from the uploaded file exactly as it was submitted, without any transformation. If the uploaded CSV contains values beginning with characters like `=`, `+`, `-`, or `@`, they will appear unchanged in the failure CSV. When opened in spreadsheet software such as Microsoft Excel or Google Sheets, these values may be interpreted as formulas, which could pose a security risk if the original CSV was provided by an untrusted source. You should ensure that your users are aware of this risk when reviewing failure CSVs, or implement sanitization in your importer's lifecycle hooks to neutralize potentially dangerous values before they are stored as failed rows.
 
-Alternatively, you may opt in to Filament's built-in protection for the failure CSV. When enabled, any cell that begins with a formula-triggering character (`=`, `+`, `-`, `@`, a tab, or a carriage return) is prefixed with a single quote (`'`) so that spreadsheet software treats it as plain text. Because the failure CSV includes every column from the uploaded file — even columns that are not mapped to an `ImportColumn` — this protection is applied to the whole file rather than to individual columns.
+Alternatively, you may opt in to Filament's built-in protection for the failure CSV. When enabled, any cell that begins with a formula-triggering character (`=`, `+`, `-`, `@`, a tab, or a carriage return) is prefixed with a single quote (`'`) so that spreadsheet software treats it as plain text. Purely numeric strings beginning with `+` or `-`, such as `+42` or `-5`, remain unchanged. Because the failure CSV includes every column from the uploaded file — even columns that are not mapped to an `ImportColumn` — this protection is applied to the whole file rather than to individual columns.
 
 To enable it for a single importer, set the `$shouldPreventFormulaInjection` property on your importer class:
 
@@ -1144,6 +1149,5 @@ use Filament\Actions\Imports\Importer;
 Importer::preventFormulaInjection();
 ```
 
-<Aside variant="warning">
-    This protection is **opt in** and disabled by default, because the failure CSV is intended to be corrected and re-uploaded. Prefixing a single quote alters legitimate data — for example, values such as `-5` or a phone number like `+44 1234 567890` are valid formula triggers and would be rewritten to `'-5` and `'+44 1234 567890`, which would then be imported with the leading quote intact. Only enable it when the uploaded files may come from an untrusted source.
-</Aside>
+> [!WARNING]
+> This protection is **opt in** and disabled by default, because the failure CSV is intended to be corrected and re-uploaded. Prefixing a single quote can still alter legitimate data — for example, a phone number like `+44 1234 567890` would be rewritten to `'+44 1234 567890`, which would then be imported with the leading quote intact. Only enable it when the uploaded files may come from an untrusted source.

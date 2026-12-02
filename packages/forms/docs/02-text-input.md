@@ -266,9 +266,8 @@ TextInput::make('apiKey')
 
 <UtilityInjection set="formFields">As well as allowing static values, the `copyable()` method parameters also accept functions to dynamically calculate them. You can inject various utilities into the function as parameters.</UtilityInjection>
 
-<Aside variant="warning">
-    This feature only works when SSL is enabled for the app.
-</Aside>
+> [!WARNING]
+> This feature only works when SSL is enabled for the app.
 
 ## Input masking
 
@@ -324,6 +323,8 @@ use Filament\Forms\Components\TextInput;
 TextInput::make('name')
     ->trim()
 ```
+
+Trimming applies to PHP state reads (including `$get()`), validation, and submitted input, without changing the browser value. Use `$rawState` for untrimmed input. Trimming runs before custom casts and dehydration callbacks, not on their output.
 
 You may want to enable trimming globally for all text inputs, similar to Laravel's `TrimStrings` middleware. You can do this in a service provider using the `configureUsing()` method:
 

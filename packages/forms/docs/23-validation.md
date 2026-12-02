@@ -12,9 +12,8 @@ Filament includes many [dedicated validation methods](#available-rules), but you
 
 <AutoScreenshot name="forms/validation" alt="A form with validation errors" />
 
-<Aside variant="warning">
-    Some default Laravel validation rules rely on the correct attribute names and won't work when passed via `rule()`/`rules()`. Use the dedicated validation methods whenever you can.
-</Aside>
+> [!WARNING]
+> Some default Laravel validation rules rely on the correct attribute names and won't work when passed via `rule()`/`rules()`. Use the dedicated validation methods whenever you can.
 
 ## Available rules
 
@@ -488,9 +487,14 @@ Field::make('name')->startsWith(['a'])
 ### String
 
 The field must be a string. [See the Laravel documentation.](https://laravel.com/docs/validation#rule-string)
+
 ```php
 Field::make('name')->string()
 ```
+
+`TextInput`, `Textarea`, `MarkdownEditor`, `CodeEditor`, `ColorPicker`, and `OneTimeCodeInput` validate their state as a string automatically, so you do not need to add `string()` to these fields. A `TextInput` configured with `numeric()` or `integer()` uses its numeric validation rules instead. `OneTimeCodeInput` also validates that the string is numeric and has the configured number of digits, preserving leading zeroes. `RichEditor` does not enforce a string type, as it supports both HTML strings and document arrays.
+
+For these automatically string-validated fields, integer and float state assigned from PHP is converted to a string for validation only. The saved state keeps its original type, while rules such as `maxLength()` validate its text length. Arrays and booleans still fail string validation. The `numeric` and `digits` rules on `OneTimeCodeInput` still apply, so fractional values and codes with the wrong number of digits are rejected. This conversion does not apply to a `TextInput` configured with `numeric()` or `integer()`.
 
 ### Unique
 
@@ -671,9 +675,8 @@ TextInput::make('password')
     ->allowHtmlValidationMessages()
 ```
 
-<Aside variant="danger">
-    Enabling this opts out of escaping for validation messages on this field. Make sure every message — including those from custom rules or translations — is safe to render. Untrusted content can lead to XSS.
-</Aside>
+> [!CAUTION]
+> Enabling this opts out of escaping for validation messages on this field. Make sure every message — including those from custom rules or translations — is safe to render. Untrusted content can lead to XSS.
 
 ## Disabling validation when fields are not saved
 

@@ -288,7 +288,7 @@ class Tabs extends Component implements HasEmbeddedView
         }
 
         $activeTab = $this->getActiveTab();
-        $hasDeferredBadges = $this->hasLazyLoadedBadges();
+        $hasLazyLoadedBadges = $this->hasLazyLoadedBadges();
         $id = $this->getId();
         $isContained = $this->isContained();
         $isScrollable = $this->isScrollable();
@@ -329,25 +329,26 @@ class Tabs extends Component implements HasEmbeddedView
 
         $navAttributes = $navAttributes->merge(['x-cloak' => true], escape: false);
 
-        $deferredBadgesXData = '';
+        $lazyLoadedBadgesXData = '';
 
-        if ($hasDeferredBadges) {
-            $deferredBadgesXData = '{
-                deferredBadges: {},
-                isLoadingDeferredBadges: true,
+        if ($hasLazyLoadedBadges) {
+            $lazyLoadedBadgesXData = '{
+                lazyLoadedBadges: {},
+                isLoadingBadges: true,
 
-                async init() {
+                async loadBadges() {
                     try {
                         const badges = await this.$getLazyLoadedTabBadges()
-                        this.deferredBadges = badges ?? {}
+                        this.lazyLoadedBadges = badges ?? {}
                     } finally {
-                        this.isLoadingDeferredBadges = false
+                        this.isLoadingBadges = false
                     }
                 },
             }';
 
             $navAttributes = $navAttributes->merge([
-                'x-data' => $deferredBadgesXData,
+                'x-data' => $lazyLoadedBadgesXData,
+                'x-intersect.once' => 'loadBadges()',
             ], escape: false);
         }
 
@@ -397,12 +398,12 @@ class Tabs extends Component implements HasEmbeddedView
                 >
 
                 <?php foreach ($tabs as $index => $tab) {
-                    $isTabBadgeDeferred = $tab->isBadgeLazyLoaded();
-                    $tabBadge = $isTabBadgeDeferred ? null : $tab->getBadge();
-                    $tabBadgeColor = $isTabBadgeDeferred ? null : $tab->getBadgeColor($tabBadge);
-                    $tabBadgeIcon = $isTabBadgeDeferred ? null : $tab->getBadgeIcon($tabBadge);
-                    $tabBadgeIconPosition = $isTabBadgeDeferred ? null : $tab->getBadgeIconPosition($tabBadge);
-                    $tabBadgeTooltip = $isTabBadgeDeferred ? null : $tab->getBadgeTooltip($tabBadge);
+                    $isTabBadgeLazyLoaded = $tab->isBadgeLazyLoaded();
+                    $tabBadge = $isTabBadgeLazyLoaded ? null : $tab->getBadge();
+                    $tabBadgeColor = $isTabBadgeLazyLoaded ? null : $tab->getBadgeColor($tabBadge);
+                    $tabBadgeIcon = $isTabBadgeLazyLoaded ? null : $tab->getBadgeIcon($tabBadge);
+                    $tabBadgeIconPosition = $isTabBadgeLazyLoaded ? null : $tab->getBadgeIconPosition($tabBadge);
+                    $tabBadgeTooltip = $isTabBadgeLazyLoaded ? null : $tab->getBadgeTooltip($tabBadge);
                     $tabExtraAttributeBag = $tab->getExtraAttributeBag();
                     $tabIcon = $tab->getIcon();
                     $tabIconPosition = $tab->getIconPosition();
@@ -417,7 +418,7 @@ class Tabs extends Component implements HasEmbeddedView
                             'aria-controls' => $this->hasTabPanels() ? e($tab->getPanelId()) : null,
                             'tabindex' => $this->hasTabPanels() ? -1 : 0,
                             'x-bind:tabindex' => 'getTabIndex(' . Js::from($tabKey) . ')',
-                            'data-tab-key' => $tabKey,
+                            'data-tab-key' => e($tabKey),
                             'x-bind:data-tab-available' => "Boolean({$tabVisibilityJs}).toString()",
                             $this->hasTabPanels() ? 'x-bind:aria-selected' : 'x-bind:aria-pressed' => 'isTabSelected(' . Js::from($tabKey) . ')',
                             'x-on:click' => 'selectTab(' . Js::from($tabKey) . ', $event)',
@@ -454,8 +455,8 @@ class Tabs extends Component implements HasEmbeddedView
 
                         <?php if (filled($tabBadge)) { ?>
                             <?= $this->generateTabBadgeHtml($tabBadge, $tabBadgeColor, $tabBadgeIcon, $tabBadgeIconPosition, $tabBadgeTooltip) ?>
-                        <?php } elseif ($isTabBadgeDeferred) { ?>
-                            <?= $this->generateDeferredBadgePlaceholderHtml(Js::from($index)) ?>
+                        <?php } elseif ($isTabBadgeLazyLoaded) { ?>
+                            <?= $this->generateLazyLoadedBadgePlaceholderHtml(Js::from($index)) ?>
                         <?php } ?>
                     </button>
                 <?php } ?>
@@ -473,10 +474,10 @@ class Tabs extends Component implements HasEmbeddedView
                             class="fi-dropdown-trigger"
                         >
                             <?php foreach ($tabs as $index => $tab) {
-                                $isTabBadgeDeferred = $tab->isBadgeLazyLoaded();
-                                $tabBadge = $isTabBadgeDeferred ? null : $tab->getBadge();
-                                $tabBadgeColor = $isTabBadgeDeferred ? null : $tab->getBadgeColor($tabBadge);
-                                $tabBadgeTooltip = $isTabBadgeDeferred ? null : $tab->getBadgeTooltip($tabBadge);
+                                $isTabBadgeLazyLoaded = $tab->isBadgeLazyLoaded();
+                                $tabBadge = $isTabBadgeLazyLoaded ? null : $tab->getBadge();
+                                $tabBadgeColor = $isTabBadgeLazyLoaded ? null : $tab->getBadgeColor($tabBadge);
+                                $tabBadgeTooltip = $isTabBadgeLazyLoaded ? null : $tab->getBadgeTooltip($tabBadge);
                                 $tabKey = $tab->getKey(isAbsolute: false);
                                 $tabLabel = $tab->getLabel();
                                 $triggerTabAttributes = (new FilamentComponentAttributeBag)
@@ -492,7 +493,7 @@ class Tabs extends Component implements HasEmbeddedView
                                         'x-bind:aria-selected' => null,
                                         'x-bind:aria-pressed' => null,
                                         'data-tabs-overflow-trigger' => true,
-                                        'data-tab-trigger-key' => $tabKey,
+                                        'data-tab-trigger-key' => e($tabKey),
                                         'aria-label' => e(__('filament-schemas::components.tabs.actions.more.label') . ': ' . ($tabLabel instanceof Htmlable ? html_entity_decode(strip_tags($tabLabel->toHtml()), ENT_QUOTES | ENT_HTML5, 'UTF-8') : $tabLabel)),
                                         'x-show' => 'overflowReady && overflowTabs.includes(' . Js::from($tabKey) . ') && isTabSelected(' . Js::from($tabKey) . ')',
                                     ], escape: false)
@@ -504,8 +505,8 @@ class Tabs extends Component implements HasEmbeddedView
                                     <span class="fi-tabs-item-label"><?= e($tabLabel) ?></span>
                                     <?php if (filled($tabBadge)) { ?>
                                         <?= $this->generateTabBadgeHtml($tabBadge, $tabBadgeColor, tooltip: $tabBadgeTooltip) ?>
-                                    <?php } elseif ($isTabBadgeDeferred) { ?>
-                                        <?= $this->generateDeferredBadgePlaceholderHtml(Js::from($index)) ?>
+                                    <?php } elseif ($isTabBadgeLazyLoaded) { ?>
+                                        <?= $this->generateLazyLoadedBadgePlaceholderHtml(Js::from($index)) ?>
                                     <?php } ?>
                                 </button>
                             <?php } ?>
@@ -547,10 +548,10 @@ class Tabs extends Component implements HasEmbeddedView
                         >
                             <div class="fi-dropdown-list">
                                 <?php foreach ($tabs as $index => $tab) {
-                                    $isTabBadgeDeferred = $tab->isBadgeLazyLoaded();
-                                    $tabBadge = $isTabBadgeDeferred ? null : $tab->getBadge();
-                                    $tabBadgeColor = $isTabBadgeDeferred ? null : $tab->getBadgeColor($tabBadge);
-                                    $tabBadgeTooltip = $isTabBadgeDeferred ? null : $tab->getBadgeTooltip($tabBadge);
+                                    $isTabBadgeLazyLoaded = $tab->isBadgeLazyLoaded();
+                                    $tabBadge = $isTabBadgeLazyLoaded ? null : $tab->getBadge();
+                                    $tabBadgeColor = $isTabBadgeLazyLoaded ? null : $tab->getBadgeColor($tabBadge);
+                                    $tabBadgeTooltip = $isTabBadgeLazyLoaded ? null : $tab->getBadgeTooltip($tabBadge);
                                     $tabIcon = $tab->getIcon();
                                     $tabKey = $tab->getKey(isAbsolute: false);
                                     $tabLabel = $tab->getLabel();
@@ -561,7 +562,7 @@ class Tabs extends Component implements HasEmbeddedView
                                         ->merge([
                                             'role' => $this->hasTabPanels() ? null : 'menuitem',
                                             'type' => $this->hasTabPanels() ? null : 'button',
-                                            'data-tab-menu-key' => $tabKey,
+                                            'data-tab-menu-key' => e($tabKey),
                                             'aria-disabled' => ($tabExtraAttributeBag->get('disabled') || ($tabExtraAttributeBag->get('aria-disabled') === 'true')) ? 'true' : null,
                                             'x-bind:aria-disabled' => 'availableTabs.includes(' . Js::from($tabKey) . ") ? 'false' : 'true'",
                                             'x-on:click' => $this->hasTabPanels() ? null : "if (\$el.getAttribute('aria-disabled') !== 'true') selectTab(" . Js::from($tabKey) . ', $event, true)',
@@ -592,9 +593,9 @@ class Tabs extends Component implements HasEmbeddedView
                                             >
                                                 <?= e($tabBadge) ?>
                                             </span>
-                                        <?php } elseif ($isTabBadgeDeferred) { ?>
+                                        <?php } elseif ($isTabBadgeLazyLoaded) { ?>
                                             <span
-                                                x-show="isLoadingDeferredBadges"
+                                                x-show="isLoadingBadges"
                                                 x-cloak
                                                 class="fi-dropdown-list-item-badge-placeholder"
                                             >
@@ -603,15 +604,15 @@ class Tabs extends Component implements HasEmbeddedView
 
                                             <template
                                                 x-if="
-                                                    ! isLoadingDeferredBadges &&
-                                                        deferredBadges[<?= Js::from($index) ?>]?.badge != null
+                                                    ! isLoadingBadges &&
+                                                        lazyLoadedBadges[<?= Js::from($index) ?>]?.badge != null
                                                 "
                                             >
                                                 <span
-                                                    x-bind:class="'fi-badge ' + (deferredBadges[<?= Js::from($index) ?>]?.badgeColorClasses ?? '')"
-                                                    x-bind:style="deferredBadges[<?= Js::from($index) ?>]?.badgeColorStyles ?? ''"
+                                                    x-bind:class="'fi-badge ' + (lazyLoadedBadges[<?= Js::from($index) ?>]?.badgeColorClasses ?? '')"
+                                                    x-bind:style="lazyLoadedBadges[<?= Js::from($index) ?>]?.badgeColorStyles ?? ''"
                                                     x-init="
-                                                        let tooltip = deferredBadges[<?= Js::from($index) ?>]?.badgeTooltip
+                                                        let tooltip = lazyLoadedBadges[<?= Js::from($index) ?>]?.badgeTooltip
                                                         if (tooltip) {
                                                             window.tippy?.($el, {
                                                                 content: tooltip,
@@ -623,7 +624,7 @@ class Tabs extends Component implements HasEmbeddedView
                                                     <span class="fi-badge-label-ctn">
                                                         <span
                                                             class="fi-badge-label"
-                                                            x-text="deferredBadges[<?= Js::from($index) ?>]?.badge"
+                                                            x-text="lazyLoadedBadges[<?= Js::from($index) ?>]?.badge"
                                                         ></span>
                                                     </span>
                                                 </span>
@@ -649,10 +650,13 @@ class Tabs extends Component implements HasEmbeddedView
         <?php return ob_get_clean();
     }
 
+    /**
+     * @internal Never call or override this method. It is not part of the public API and may change in minor and patch releases.
+     */
     protected function toEmbeddedHtmlForLivewireProperty(): string
     {
         $livewireProperty = $this->getLivewireProperty();
-        $hasDeferredBadges = $this->hasLazyLoadedBadges();
+        $hasLazyLoadedBadges = $this->hasLazyLoadedBadges();
         $id = $this->getId();
         $isContained = $this->isContained();
         $isVertical = $this->isVertical();
@@ -689,21 +693,22 @@ class Tabs extends Component implements HasEmbeddedView
                 'fi-vertical' => $isVertical,
             ]);
 
-        if ($hasDeferredBadges) {
+        if ($hasLazyLoadedBadges) {
             $navAttributes = $navAttributes->merge([
                 'x-data' => '{
-                    deferredBadges: {},
-                    isLoadingDeferredBadges: true,
+                    lazyLoadedBadges: {},
+                    isLoadingBadges: true,
 
-                    async init() {
+                    async loadBadges() {
                         try {
                             const badges = await this.$getLazyLoadedTabBadges()
-                            this.deferredBadges = badges ?? {}
+                            this.lazyLoadedBadges = badges ?? {}
                         } finally {
-                            this.isLoadingDeferredBadges = false
+                            this.isLoadingBadges = false
                         }
                     },
                 }',
+                'x-intersect.once' => 'loadBadges()',
             ], escape: false);
         }
 
@@ -751,12 +756,12 @@ class Tabs extends Component implements HasEmbeddedView
 
                 <?php foreach ($tabs as $tabKey => $tab) {
                     $tabKey = strval($tabKey);
-                    $isTabBadgeDeferred = $tab->isBadgeLazyLoaded();
-                    $tabBadge = $isTabBadgeDeferred ? null : $tab->getBadge();
-                    $tabBadgeColor = $isTabBadgeDeferred ? null : $tab->getBadgeColor($tabBadge);
-                    $tabBadgeIcon = $isTabBadgeDeferred ? null : $tab->getBadgeIcon($tabBadge);
-                    $tabBadgeIconPosition = $isTabBadgeDeferred ? null : $tab->getBadgeIconPosition($tabBadge);
-                    $tabBadgeTooltip = $isTabBadgeDeferred ? null : $tab->getBadgeTooltip($tabBadge);
+                    $isTabBadgeLazyLoaded = $tab->isBadgeLazyLoaded();
+                    $tabBadge = $isTabBadgeLazyLoaded ? null : $tab->getBadge();
+                    $tabBadgeColor = $isTabBadgeLazyLoaded ? null : $tab->getBadgeColor($tabBadge);
+                    $tabBadgeIcon = $isTabBadgeLazyLoaded ? null : $tab->getBadgeIcon($tabBadge);
+                    $tabBadgeIconPosition = $isTabBadgeLazyLoaded ? null : $tab->getBadgeIconPosition($tabBadge);
+                    $tabBadgeTooltip = $isTabBadgeLazyLoaded ? null : $tab->getBadgeTooltip($tabBadge);
                     $tabExtraAttributeBag = $tab->getExtraAttributeBag();
                     $tabIcon = $tab->getIcon();
                     $tabIconPosition = $tab->getIconPosition();
@@ -764,9 +769,7 @@ class Tabs extends Component implements HasEmbeddedView
                     $isActive = $activeTab === $tabKey;
                     $tabVisibilityJs = $tab->getTabVisibilityJs();
 
-                    $wireClickValue = filled($tabKey)
-                        ? "\$set('{$livewireProperty}', '" . addslashes($tabKey) . "')"
-                        : "\$set('{$livewireProperty}', null)";
+                    $wireClickValue = '$set(' . Js::from($livewireProperty) . ', ' . Js::from(filled($tabKey) ? $tabKey : null) . ')';
 
                     $tabItemAttributes = (new FilamentComponentAttributeBag)
                         ->merge([
@@ -777,7 +780,7 @@ class Tabs extends Component implements HasEmbeddedView
                             $this->hasTabPanels() ? 'x-bind:aria-selected' : 'x-bind:aria-pressed' => 'isTabSelected(' . Js::from($tabKey) . ')',
                             'tabindex' => $this->hasTabPanels() ? ($isActive ? 0 : -1) : 0,
                             'x-bind:tabindex' => 'getTabIndex(' . Js::from($tabKey) . ')',
-                            'data-tab-key' => $tabKey,
+                            'data-tab-key' => e($tabKey),
                             'x-bind:data-tab-available' => "Boolean({$tabVisibilityJs}).toString()",
                             'x-show' => $tabVisibilityJs,
                             'x-on:click.capture' => 'if (! selectTab(' . Js::from($tabKey) . ', $event)) { $event.preventDefault(); $event.stopImmediatePropagation() }',
@@ -806,8 +809,8 @@ class Tabs extends Component implements HasEmbeddedView
 
                         <?php if (filled($tabBadge)) { ?>
                             <?= $this->generateTabBadgeHtml($tabBadge, $tabBadgeColor, $tabBadgeIcon, $tabBadgeIconPosition, $tabBadgeTooltip) ?>
-                        <?php } elseif ($isTabBadgeDeferred) { ?>
-                            <?= $this->generateDeferredBadgePlaceholderHtml(Js::from($tabKey)) ?>
+                        <?php } elseif ($isTabBadgeLazyLoaded) { ?>
+                            <?= $this->generateLazyLoadedBadgePlaceholderHtml(Js::from($tabKey)) ?>
                         <?php } ?>
                     </button>
                 <?php } ?>
@@ -827,6 +830,8 @@ class Tabs extends Component implements HasEmbeddedView
     }
 
     /**
+     * @internal Never call or override this method. It is not part of the public API and may change in minor and patch releases.
+     *
      * @param  string | array<string> | null  $color
      */
     protected function generateTabBadgeHtml(
@@ -872,11 +877,14 @@ class Tabs extends Component implements HasEmbeddedView
         <?php return ob_get_clean();
     }
 
-    protected function generateDeferredBadgePlaceholderHtml(Js $indexJs): string
+    /**
+     * @internal Never call or override this method. It is not part of the public API and may change in minor and patch releases.
+     */
+    protected function generateLazyLoadedBadgePlaceholderHtml(Js $indexJs): string
     {
         ob_start(); ?>
         <span
-            x-show="isLoadingDeferredBadges"
+            x-show="isLoadingBadges"
             x-cloak
             class="fi-tabs-item-badge-placeholder"
         >
@@ -885,18 +893,18 @@ class Tabs extends Component implements HasEmbeddedView
 
         <template
             x-if="
-                ! isLoadingDeferredBadges &&
-                    deferredBadges[<?= $indexJs ?>]?.badge != null
+                ! isLoadingBadges &&
+                    lazyLoadedBadges[<?= $indexJs ?>]?.badge != null
             "
         >
             <span
                 x-bind:class="
                     'fi-badge fi-size-sm ' +
-                        (deferredBadges[<?= $indexJs ?>]?.badgeColorClasses ?? '')
+                        (lazyLoadedBadges[<?= $indexJs ?>]?.badgeColorClasses ?? '')
                 "
-                x-bind:style="deferredBadges[<?= $indexJs ?>]?.badgeColorStyles ?? ''"
+                x-bind:style="lazyLoadedBadges[<?= $indexJs ?>]?.badgeColorStyles ?? ''"
                 x-init="
-                    let tooltip = deferredBadges[<?= $indexJs ?>]?.badgeTooltip
+                    let tooltip = lazyLoadedBadges[<?= $indexJs ?>]?.badgeTooltip
                     if (tooltip) {
                         window.tippy?.($el, {
                             content: tooltip,
@@ -907,30 +915,30 @@ class Tabs extends Component implements HasEmbeddedView
             >
                 <template
                     x-if="
-                        deferredBadges[<?= $indexJs ?>]?.badgeIconHtml &&
-                            deferredBadges[<?= $indexJs ?>]?.badgeIconPosition !== 'after'
+                        lazyLoadedBadges[<?= $indexJs ?>]?.badgeIconHtml &&
+                            lazyLoadedBadges[<?= $indexJs ?>]?.badgeIconPosition !== 'after'
                     "
                 >
                     <span
-                        x-html="deferredBadges[<?= $indexJs ?>].badgeIconHtml"
+                        x-html="lazyLoadedBadges[<?= $indexJs ?>].badgeIconHtml"
                     ></span>
                 </template>
 
                 <span class="fi-badge-label-ctn">
                     <span
                         class="fi-badge-label"
-                        x-text="deferredBadges[<?= $indexJs ?>]?.badge"
+                        x-text="lazyLoadedBadges[<?= $indexJs ?>]?.badge"
                     ></span>
                 </span>
 
                 <template
                     x-if="
-                        deferredBadges[<?= $indexJs ?>]?.badgeIconHtml &&
-                            deferredBadges[<?= $indexJs ?>]?.badgeIconPosition === 'after'
+                        lazyLoadedBadges[<?= $indexJs ?>]?.badgeIconHtml &&
+                            lazyLoadedBadges[<?= $indexJs ?>]?.badgeIconPosition === 'after'
                     "
                 >
                     <span
-                        x-html="deferredBadges[<?= $indexJs ?>].badgeIconHtml"
+                        x-html="lazyLoadedBadges[<?= $indexJs ?>].badgeIconHtml"
                     ></span>
                 </template>
             </span>

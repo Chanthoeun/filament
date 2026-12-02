@@ -69,29 +69,16 @@ class ContainsOperator extends Operator
         /** @var Connection $databaseConnection */
         $databaseConnection = $query->getConnection();
 
-        $isPostgres = $databaseConnection->getDriverName() === 'pgsql';
-
-        if ($isPostgres) {
-            $parts = explode('.', $qualifiedColumn);
-
-            if (count($parts) === 3) {
-                [$schema, $table, $column] = $parts;
-                $table = "{$schema}.{$table}";
+        if ($databaseConnection->getDriverName() === 'pgsql') {
+            if (preg_match("/->\s*(?:>|')/", $qualifiedColumn)) {
+                // Preserve explicit PostgreSQL JSON paths instead of interpreting them as Laravel selectors.
+                $jsonPath = '->' . str($qualifiedColumn)->after('->');
+                $qualifiedColumn = $query->getQuery()->getGrammar()->wrap((string) str($qualifiedColumn)->before('->')) . $jsonPath;
             } else {
-                [$table, $column] = $parts;
+                $qualifiedColumn = $query->getQuery()->getGrammar()->wrap($qualifiedColumn);
             }
 
-            if (Str::lower($table) !== $table) {
-                $table = collect(explode('.', $table))
-                    ->map(fn (string $segment): string => "\"{$segment}\"")
-                    ->implode('.');
-            }
-
-            if (Str::lower($column) !== $column) {
-                $column = "\"{$column}\"";
-            }
-
-            $qualifiedColumn = new Expression("lower({$table}.{$column}::text)");
+            $qualifiedColumn = new Expression("lower(({$qualifiedColumn})::text)");
             $text = Str::lower($text);
         }
 

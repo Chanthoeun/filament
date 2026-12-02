@@ -9,7 +9,9 @@ Use the repository's existing tests and supported public behavior to verify chan
 
 ## Choosing coverage
 
-Introduce new tests only for actual frontend or backend behavior changes. Styling changes and bug fixes that restore existing intended behavior should not introduce new tests. Verify those fixes using existing tests and, for styling, visual inspection.
+Introduce new tests only for actual frontend or backend behavior changes, including bug fixes. Do not introduce new tests for styling-only changes, behavior-preserving refactors, documentation, or other non-behavior changes. Verify those changes using existing tests and, for styling, visual inspection.
+
+For bug fixes, add or retain a regression test when it covers supported behavior missed by existing tests and fails without the fix. Restoring intended behavior is a reason for regression coverage, not a reason to remove it. Prefer extending existing tests over adding duplicate coverage.
 
 - Keep inexpensive non-browser coverage of supported configuration and rendering paths, including setters, getters, `Closure` evaluation, and successful rendering.
 - For frontend behavior changes, add browser tests using Pest Browser with `visit()`.
@@ -17,7 +19,8 @@ Introduce new tests only for actual frontend or backend behavior changes. Stylin
 
 ## Organizing tests
 
-- Keep each test focused on one behavior and each test file focused on its owning component or feature. Separate scenarios only when combining them would obscure the behavior or introduce order-dependent state.
+- Put tests in the file for the component or feature whose implementation owns the changed behavior. When the same behavior is added independently to several components, test each in its own component test file rather than collecting them in a base-class test file. Use base-class tests for behavior implemented by that base class.
+- Keep each test focused on one behavior. Separate scenarios only when combining them would obscure the behavior or introduce order-dependent state.
 - Before inserting tests, read the file's existing organization. Place new cases beside related coverage, reusing an appropriate `describe()` group when present; add a focused group only when it improves organization. Keep basic rendering and common scenarios before specialized configuration and edge cases. Do not default to inserting tests immediately after `uses()` or at the top of the file.
 - Before adding a browser test, search the file for the same route and setup. Combine related assertions into one coherently named test and reuse the page; use another visit only when isolation or a state reset is required.
 

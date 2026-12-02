@@ -15,13 +15,11 @@ php artisan migrate
 
 If you'd like to receive export notifications in a panel, you can enable them in the [panel configuration](../notifications/database-notifications#enabling-database-notifications-in-a-panel).
 
-<Aside variant="info">
-    If you're using PostgreSQL, make sure that the `data` column in the notifications migration is using `json()`: `$table->json('data')`.
-</Aside>
+> [!NOTE]
+> If you're using PostgreSQL, make sure that the `data` column in the notifications migration is using `json()`: `$table->json('data')`.
 
-<Aside variant="info">
-    If you're using UUIDs for your `User` model, make sure that your `notifiable` column in the notifications migration is using `uuidMorphs()`: `$table->uuidMorphs('notifiable')`.
-</Aside>
+> [!NOTE]
+> If you're using UUIDs for your `User` model, make sure that your `notifiable` column in the notifications migration is using `uuidMorphs()`: `$table->uuidMorphs('notifiable')`.
 
 You may use the `ExportAction` like so:
 
@@ -166,11 +164,10 @@ ExportColumn::make('cost_price')
     ->visible(fn (): bool => auth()->user()->isAdmin())
 ```
 
-<Aside variant="info">
-    Unlike table columns, export columns are resolved without a record, so a `hidden()` or `visible()` closure cannot depend on row data. Use it for schema-level conditions such as the authenticated user, feature flags, or configuration.
-
-    To keep a column selectable but unchecked by default instead of hiding it entirely, use [`enabledByDefault(false)`](#configuring-the-default-column-selection).
-</Aside>
+> [!NOTE]
+> Unlike table columns, export columns are resolved without a record, so a `hidden()` or `visible()` closure cannot depend on row data. Use it for schema-level conditions such as the authenticated user, feature flags, or configuration.
+>
+> To keep a column selectable but unchecked by default instead of hiding it entirely, use [`enabledByDefault(false)`](#configuring-the-default-column-selection).
 
 ### Configuring the column selection form layout
 
@@ -233,6 +230,10 @@ ExportColumn::make('status')
 
 If there are [multiple values](#exporting-multiple-values-in-a-cell) in the column, the function will be called for each value.
 
+The formatter runs before character limits, word limits, prefixes, and suffixes are applied. Backed enums use their backing values rather than their display labels. Export values are plain text, not rendered HTML.
+
+Unlike text columns and entries, export formatters also run for blank values, so you may return a fallback value. If the formatted value is still blank, limits, prefixes, and suffixes are skipped. Zero values are not considered blank.
+
 #### Limiting text length
 
 You may `limit()` the length of the cell's value:
@@ -244,7 +245,7 @@ ExportColumn::make('description')
     ->limit(50)
 ```
 
-<UtilityInjection set="exportColumns">As well as allowing a static value, the `limit()` method also accepts a function to dynamically calculate it. You can inject various utilities into the function as parameters.</UtilityInjection>
+<UtilityInjection set="exportColumns" extras="State;;mixed;;$state;;The original value before formatting. For multiple values, this is the current item.">As well as allowing a static value, the `limit()` method also accepts a function to dynamically calculate it. You can inject various utilities into the function as parameters.</UtilityInjection>
 
 #### Limiting word count
 
@@ -257,7 +258,7 @@ ExportColumn::make('description')
     ->words(10)
 ```
 
-<UtilityInjection set="exportColumns">As well as allowing a static value, the `words()` method also accepts a function to dynamically calculate it. You can inject various utilities into the function as parameters.</UtilityInjection>
+<UtilityInjection set="exportColumns" extras="State;;mixed;;$state;;The original value before formatting. For multiple values, this is the current item.">As well as allowing a static value, the `words()` method also accepts a function to dynamically calculate it. You can inject various utilities into the function as parameters.</UtilityInjection>
 
 #### Adding a prefix or suffix
 
@@ -271,7 +272,7 @@ ExportColumn::make('domain')
     ->suffix('.com')
 ```
 
-<UtilityInjection set="exportColumns">As well as allowing static values, the `prefix()` and `suffix()` methods also accept functions to dynamically calculate them. You can inject various utilities into the functions as parameters.</UtilityInjection>
+<UtilityInjection set="exportColumns" extras="State;;mixed;;$state;;The original value before formatting. For multiple values, this is the current item.">As well as allowing static values, the `prefix()` and `suffix()` methods also accept functions to dynamically calculate them. You can inject various utilities into the functions as parameters.</UtilityInjection>
 
 ### Exporting multiple values in a cell
 
@@ -483,9 +484,8 @@ public static function modifyQuery(Builder $query): Builder
 
 Exports use the storage disk defined in the [configuration file](../introduction/installation#publishing-configuration), which defaults to `local`. You can change it using the `FILESYSTEM_DISK` environment variable. If the configured disk is `public` and a `local` disk exists, exports use `local` instead. Explicitly setting `fileDisk('public')` overrides that fallback.
 
-<Aside variant="warning">
-    Use private storage for exports, such as a non-public `local` disk or `s3` with a private access policy. Filament's [download authorization](#authorization) does not protect files exposed directly by your storage disk or web server.
-</Aside>
+> [!WARNING]
+> Use private storage for exports, such as a non-public `local` disk or `s3` with a private access policy. Filament's [download authorization](#authorization) does not protect files exposed directly by your storage disk or web server.
 
 To use a different disk for a specific export, pass its name to `fileDisk()` on the action:
 
@@ -539,6 +539,8 @@ public function getFileName(Export $export): string
     return "products-{$export->getKey()}";
 }
 ```
+
+Return a file name without the extension, relative to the export's `filament_exports/{export-id}` directory. Nested paths such as `reports/products` are supported. Absolute paths and paths that resolve outside this directory throw an `InvalidArgumentException`.
 
 ## Using export options
 
@@ -600,7 +602,7 @@ By default, the `exports` table has a `user_id` column. That column is constrain
 $table->foreignId('user_id')->constrained()->cascadeOnDelete();
 ```
 
-In the `Export` model, the `user()` relationship is defined as a `BelongsTo` relationship to the `App\Models\User` model. If the `App\Models\User` model does not exist, or you want to use a different one, you can bind a new `Authenticatable` model to the container in a service provider's `register()` method:
+By default, the `Export` model's `user()` relationship is a `BelongsTo` relationship to `App\Models\User`. To use a different owner model, bind it to `Illuminate\Contracts\Auth\Authenticatable` in a service provider's `register()` method:
 
 ```php
 use App\Models\Admin;
@@ -608,6 +610,8 @@ use Illuminate\Contracts\Auth\Authenticatable;
 
 $this->app->bind(Authenticatable::class, Admin::class);
 ```
+
+If your application uses multiple authenticatable models, we recommend using a [polymorphic user relationship](#using-a-polymorphic-user-relationship) instead, even if only one model can own exports.
 
 If your authenticatable model uses a different table to `users`, you should pass that table name to `constrained()`:
 
@@ -617,7 +621,7 @@ $table->foreignId('user_id')->constrained('admins')->cascadeOnDelete();
 
 ### Using a polymorphic user relationship
 
-If you want to associate exports with multiple user models, you can use a polymorphic `MorphTo` relationship instead. To do this, you need to replace the `user_id` column in the `exports` table:
+A polymorphic `MorphTo` relationship stores the owner model type on each export, allowing exports to belong to different user models. To use it, replace the `user_id` column in the `exports` table with morph columns:
 
 ```php
 $table->morphs('user');
@@ -659,9 +663,8 @@ ExportAction::make()
 
 <UtilityInjection set="actions">As well as allowing a static value, the `chunkSize()` method also accepts a function to dynamically calculate it. You can inject various utilities into the function as parameters.</UtilityInjection>
 
-<Aside variant="tip">
-    If you are encountering memory or timeout issues when importing large CSV files, you may wish to reduce the chunk size.
-</Aside>
+> [!TIP]
+> If you are encountering memory or timeout issues when importing large CSV files, you may wish to reduce the chunk size.
 
 ## Changing the CSV delimiter
 
@@ -675,6 +678,8 @@ public static function getCsvDelimiter(): string
 ```
 
 You can only specify a single character, otherwise an exception will be thrown.
+
+Filament reads and writes CSV using doubled double quotes inside quoted fields, with PHP's proprietary backslash escape disabled. If you use a custom League CSV reader or writer to exchange CSV with Filament, call `setEscape('')` on it.
 
 ## Customizing XLSX files
 
@@ -805,9 +810,8 @@ public function configureXlsxWriterAfterOpen(Writer $writer): Writer
 }
 ```
 
-<Aside variant="warning">
-    Any rows you add here appear above the header row, shifting the exported table down. If you also use `configureXlsxWriterBeforeClose()` to freeze rows, remember to account for the extra rows in `setFreezeRow()`.
-</Aside>
+> [!WARNING]
+> Any rows you add here appear above the header row, shifting the exported table down. If you also use `configureXlsxWriterBeforeClose()` to freeze rows, remember to account for the extra rows in `setFreezeRow()`.
 
 If you want to customize the XLSX writer before it is closed, you can override the `configureXlsxWriterBeforeClose()` method on the exporter class. This method receives the `Writer` instance as a parameter, and you can modify it before it is closed:
 
@@ -1020,6 +1024,14 @@ public function view(User $user, Export $export): bool
 
 ## Security
 
+### Rechecking panel and tenant access
+
+For queued exports started while a Filament panel is current, Filament restores the originating panel and exporting user and rechecks `canAccessPanel()` before preparation, each chunk, XLSX generation, and completion. As with panel authentication, users who do not implement `FilamentUser` are only allowed in the `local` environment.
+
+For tenant-aware panels with a current tenant, these jobs also restore that tenant, boot tenancy, and check that the tenant still exists and the user can still access it using `canAccessTenant()`. If either access check is denied, the job fails before processing. This prevents denied jobs from generating further export files or sending a completion notification. It does not delete files already generated or change [download authorization](#authorization).
+
+Exports started outside a Filament panel do not receive these panel or tenant access checks. The restored context covers job handlers and the exporter callbacks they invoke, not custom exporter job middleware. For additional authorization checks during row processing, use [custom exporter job middleware](#customizing-the-export-job-middleware).
+
 ### Per-record authorization
 
 The export system does not perform per-record authorization checks. When an export is triggered, all records matching the table query (or the model's full dataset, if used outside a table) are included in the export without consulting your application's [Laravel policies](https://laravel.com/docs/authorization#creating-policies). This means that if a user is allowed to trigger an export, they may receive records they would not normally be authorized to view through your application's UI.
@@ -1036,9 +1048,8 @@ ExportAction::make()
 
 You could also apply [global scopes](https://laravel.com/docs/eloquent#global-scopes) to your model to ensure that only authorized records are ever queried.
 
-<Aside variant="danger">
-    If your application has per-record visibility rules, you should scope the export query to ensure users only receive records they are authorized to view.
-</Aside>
+> [!CAUTION]
+> If your application has per-record visibility rules, you should scope the export query to ensure users only receive records they are authorized to view.
 
 ### CSV formula injection
 
@@ -1052,6 +1063,8 @@ use Filament\Actions\Exports\ExportColumn;
 ExportColumn::make('description')
     ->preventFormulaInjection()
 ```
+
+This protection also applies to the column's header in CSV and XLSX files, including a label renamed in the export modal.
 
 If you would like to enable this protection for every export column across your application, you can use the `configureUsing()` method inside the `boot()` method of a service provider. Since this is applied to all columns, you can opt an individual column back out by passing `false` to `preventFormulaInjection()`:
 
@@ -1067,6 +1080,5 @@ ExportColumn::make('temperature')
     ->preventFormulaInjection(false)
 ```
 
-<Aside variant="warning">
-    This protection is **opt in** and disabled by default, because prefixing a single quote alters legitimate data. For example, a phone number like `+44 1234 567890` begins with a formula trigger and would be rewritten to `'+44 1234 567890`. Only enable it when you are exporting untrusted or user-submitted content, and make sure the transformation is acceptable for the columns you enable it on.
-</Aside>
+> [!WARNING]
+> This protection is **opt in** and disabled by default, because prefixing a single quote alters legitimate data. For example, a phone number like `+44 1234 567890` begins with a formula trigger and would be rewritten to `'+44 1234 567890`. Only enable it when you are exporting untrusted or user-submitted content, and make sure the transformation is acceptable for the columns you enable it on.

@@ -16,7 +16,9 @@ use Filament\Tests\Fixtures\Enums\NavigationGroupEnum;
 use Filament\Tests\Fixtures\Models\Post;
 use Filament\Tests\Fixtures\Models\Team;
 use Filament\Tests\Fixtures\Models\User;
+use Illuminate\Support\HtmlString;
 use Livewire\Attributes\Url;
+use stdClass;
 
 class ColumnsBrowserTest extends Page implements HasTable
 {
@@ -35,13 +37,84 @@ class ColumnsBrowserTest extends Page implements HasTable
     public bool $selectColumns = false;
 
     #[Url]
+    public bool $selectFallbackLabels = false;
+
+    #[Url]
     public bool $editableColumns = false;
+
+    #[Url]
+    public bool $readOnly = false;
 
     #[Url]
     public string $saveScenario = 'success';
 
+    #[Url]
+    public bool $imageTooltips = false;
+
+    #[Url]
+    public string $hiddenLayout = '';
+
     public function table(Table $table): Table
     {
+        $table->readOnly(fn (): bool => $this->readOnly);
+
+        if ($this->hiddenLayout !== '') {
+            return $table->query(Post::query())->columns([
+                Tables\Columns\TextColumn::make('id')->searchable(),
+                Tables\Columns\Layout\Stack::make([
+                    Tables\Columns\Layout\Split::make([
+                        Tables\Columns\TextInputColumn::make('title')->searchable(isIndividual: true)->sortable()
+                            ->extraAttributes(static fn (Post $record): array => ['data-testid' => 'layout-title-' . $record->getKey()]),
+                        Tables\Columns\TextColumn::make('content')
+                            ->action(static fn (Post $record) => $record->update(['content' => 'Action called']))
+                            ->extraAttributes(static fn (Post $record): array => ['data-testid' => 'layout-action-' . $record->getKey()]),
+                        Tables\Columns\SelectColumn::make('rating')->native(false)->options([1 => 'Low']),
+                    ]),
+                ])->hidden(match ($this->hiddenLayout) {
+                    'static' => true,
+                    'rowLoop', 'rowLoopHiddenWithoutLoop' => fn (?stdClass $rowLoop): bool => $rowLoop?->parent?->last ?? ($this->hiddenLayout === 'rowLoopHiddenWithoutLoop'),
+                    default => static fn (?Post $record): bool => $record && (! $record->is_published),
+                }),
+            ]);
+        }
+
+        if ($this->selectFallbackLabels) {
+            return $table->query(Post::query())->columns([
+                Tables\Columns\SelectColumn::make('title')->label('Unmatched select')
+                    ->native(false)->allowOptionsHtml()
+                    ->options(['known' => '<b>Known &amp; trusted</b>'])
+                    ->extraAttributes(['data-testid' => 'fallback-column']),
+                Tables\Columns\SelectColumn::make('content')->label('Searchable select')
+                    ->searchableOptions()->allowOptionsHtml()
+                    ->options(['known' => '<b>Known &amp; trusted</b>'])
+                    ->getOptionLabelUsing(static fn (): ?string => null)
+                    ->extraAttributes(['data-testid' => 'fallback-searchable-column']),
+                Tables\Columns\SelectColumn::make('json.status')->label('Configured select')
+                    ->native(false)->allowOptionsHtml()
+                    ->getOptionLabelUsing(static fn (mixed $value): ?HtmlString => $value === 'known' ? new HtmlString('<b>Known &amp; trusted</b>') : null)
+                    ->extraAttributes(['data-testid' => 'trusted-column']),
+            ])->headerActions([
+                Action::make('refreshSelection')->label('Refresh selection')
+                    ->action(static function (): void {
+                        Post::query()->each(static fn (Post $record): bool => $record->update(['json' => ['status' => SelectBrowserTest::FALLBACK_VALUE]]));
+                    }),
+            ]);
+        }
+
+        if ($this->imageTooltips) {
+            return $table->query(Post::query())->columns([
+                Tables\Columns\ImageColumn::make('avatars')
+                    ->state(array_fill(0, 5, 'data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#6366f1" /></svg>')))
+                    ->circular()
+                    ->stacked()
+                    ->limit(3)
+                    ->limitedRemainingText()
+                    ->tooltip('Visible colleague')
+                    ->limitedRemainingTextTooltip(static fn (array $state): string => 'More from ' . count($state) . ' colleagues: <b>Dan & Alex</b>')
+                    ->extraAttributes(['data-testid' => 'image-stack']),
+            ]);
+        }
+
         if ($this->editableColumns) {
             $columns = [
                 Tables\Columns\CheckboxColumn::make('is_published')->label('Published'),
@@ -71,6 +144,35 @@ class ColumnsBrowserTest extends Page implements HasTable
                     ->updateStateUsing(static function (Post $record, string $state): void {
                         $record->update(['title' => strtoupper($state)]);
                     });
+            }
+
+            if (in_array($this->saveScenario, ['partial', 'partial-columns', 'partial-row-loop', 'partial-summary'])) {
+                $columns[2]
+                    ->updateStateUsing(static function (Post $record, string $state): void {
+                        $record->update(['title' => strtoupper($state), 'rating' => 2]);
+                    })
+                    ->partiallyRenderAfterStateUpdated()
+                    ->partiallyRenderColumnsAfterStateUpdated(match ($this->saveScenario) {
+                        'partial-columns' => ['rating'],
+                        'partial-row-loop' => ['position'],
+                        default => [],
+                    });
+            }
+
+            if ($this->saveScenario === 'partial-row-loop') {
+                $columns[] = Tables\Columns\TextColumn::make('position')
+                    ->rowIndex()
+                    ->extraAttributes(['data-testid' => 'editable-position'])
+                    ->extraCellAttributes(static fn (stdClass $rowLoop): array => [
+                        'data-row-index' => $rowLoop->index,
+                        'data-row-remaining' => $rowLoop->remaining,
+                    ]);
+
+                $table->paginated([3]);
+            }
+
+            if ($this->saveScenario === 'partial-summary') {
+                $columns[3]->summarize(Tables\Columns\Summarizers\Sum::make()->extraAttributes(['data-testid' => 'rating-total']));
             }
 
             if ($this->saveScenario === 'custom-records') {

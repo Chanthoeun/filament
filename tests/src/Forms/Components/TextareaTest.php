@@ -1,11 +1,16 @@
 <?php
 
+use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Textarea;
 use Filament\Schemas\Schema;
+use Filament\Tests\Fixtures\Enums\IntegerBackedEnum;
 use Filament\Tests\Fixtures\Livewire\Livewire;
 use Filament\Tests\Fixtures\Models\User;
 use Filament\Tests\TestCase;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 
 use function Filament\Tests\livewire;
 
@@ -32,6 +37,23 @@ it('can `trim()` whitespace from `Textarea`', function (mixed $input, mixed $exp
     ['   ', ''],
     ["\t\n　", ''],
 ]);
+
+it('trims `Textarea` input without re-trimming dehydration callback output', function (): void {
+    $schema = Schema::make(Livewire::make())
+        ->statePath('data')
+        ->components([
+            $textarea = Textarea::make('content')
+                ->trim()
+                ->stripCharacters('#')
+                ->dehydrateStateUsing(static fn (string $state): string => "  {$state}  "),
+        ])
+        ->fill(['content' => "#　first\nsecond　#"]);
+
+    expect($textarea->getState())->toBe("first\nsecond")
+        ->and($textarea->getGetCallback()('content'))->toBe("first\nsecond")
+        ->and($schema->getRawState()['content'])->toBe("　first\nsecond　")
+        ->and($schema->getState()['content'])->toBe("  first\nsecond  ");
+});
 
 describe('autosizing', function (): void {
     it('can set `autosize()`', function (): void {
@@ -204,6 +226,88 @@ describe('placeholder', function (): void {
     });
 });
 
+describe('validation', function (): void {
+    it('validates numeric state as text without changing the saved type', function (mixed $state, string $expected, bool $isTrimmed): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([Textarea::make('value')->trim($isTrimmed)->default($state)])
+            ->fill();
+
+        expect($schema->validate()['data']['value'])->toBe($expected)
+            ->and($schema->getState()['value'])->toBe($state);
+    })->with([
+        [123456, '123456'],
+        [1234.5, '1234.5'],
+        ['012345', '012345'],
+    ])->with([true, false]);
+
+    it('validates integer-backed enum state as text without changing the saved type', function (string $source): void {
+        $field = Textarea::make('value');
+
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                ($source === 'repeater')
+                    ? Repeater::make('items')->schema([$field])->default([['value' => IntegerBackedEnum::Two]])
+                    : $field->default(($source === 'default') ? IntegerBackedEnum::Two : null),
+            ])
+            ->fill(($source === 'fill') ? ['value' => IntegerBackedEnum::Two] : null);
+
+        $validatedState = $schema->validate()['data'];
+        $state = $schema->getState();
+
+        if ($source === 'repeater') {
+            $validatedState = Arr::first($validatedState['items']);
+            $state = Arr::first($state['items']);
+        }
+
+        expect($validatedState['value'])->toBe('2')
+            ->and($state['value'])->toBe(IntegerBackedEnum::Two);
+    })->with(['default', 'fill', 'repeater']);
+
+    it('preserves integer-backed enum state passed to `mutateStateForValidationUsing()`', function (): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([
+                Textarea::make('value')
+                    ->mutateStateForValidationUsing(static fn (IntegerBackedEnum $state): string => (string) ($state->value + 1)),
+            ])
+            ->fill(['value' => IntegerBackedEnum::Two]);
+
+        expect($schema->validate()['data']['value'])->toBe('3')
+            ->and($schema->getState()['value'])->toBe(IntegerBackedEnum::Two);
+    });
+
+    it('rejects non-textual state through schema validation', function (mixed $state): void {
+        $schema = Schema::make(Livewire::make())
+            ->statePath('data')
+            ->components([Textarea::make('value')->default($state)])
+            ->fill();
+
+        expect(fn (): array => $schema->getState())->toThrow(ValidationException::class);
+    })->with([
+        'array' => [['unexpected']],
+        'true' => [true],
+        'false' => [false],
+    ]);
+
+    it('rejects array state by default', function (): void {
+        $field = Textarea::make('value')->container(Schema::make(Livewire::make()));
+        $validator = Validator::make(['value' => ['unexpected']], ['value' => $field->getValidationRules()]);
+
+        expect($validator->fails())->toBeTrue()
+            ->and($validator->failed()['value'])->toHaveKey('String');
+    });
+
+    it('accepts string and nullable state by default', function (): void {
+        $field = Textarea::make('value')->container(Schema::make(Livewire::make()));
+
+        foreach (['012345', '', null] as $state) {
+            expect(Validator::make(['value' => $state], ['value' => $field->getValidationRules()])->passes())->toBeTrue();
+        }
+    });
+});
+
 describe('rendering', function (): void {
     it('can render with `autosize()`', function (): void {
         livewire(RenderTextareaWithAutosize::class)->assertSuccessful();
@@ -281,7 +385,7 @@ describe('rendering', function (): void {
 it('can render `Textarea` in the browser', function (): void {
     $this->actingAs(User::factory()->create());
 
-    $page = visit('/textarea-test');
+    $page = visit('/textarea-browser-test');
 
     $page
         ->assertNoSmoke()

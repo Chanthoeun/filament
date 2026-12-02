@@ -18,6 +18,7 @@ use Filament\Forms\Components\RichEditor\Plugins\Contracts\RichContentPlugin;
 use Filament\Forms\Components\RichEditor\RichContentAttribute;
 use Filament\Forms\Components\RichEditor\RichContentCustomBlock;
 use Filament\Forms\Components\RichEditor\RichContentRenderer;
+use Filament\Forms\Components\RichEditor\RichEditorDocumentNormalizer;
 use Filament\Forms\Components\RichEditor\RichEditorTool;
 use Filament\Forms\Components\RichEditor\StateCasts\RichEditorStateCast;
 use Filament\Forms\Components\RichEditor\TextColor;
@@ -39,6 +40,7 @@ use Illuminate\Support\Str;
 use Livewire\Attributes\Renderless;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use LogicException;
+use Tiptap\Core\Extension;
 use Tiptap\Editor;
 
 use function Filament\Support\generate_icon_html;
@@ -55,7 +57,10 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
 
     use Concerns\CanBeLengthConstrained;
     use Concerns\HasExtraInputAttributes;
-    use Concerns\HasFileAttachments;
+    use Concerns\HasFileAttachments {
+        Concerns\HasFileAttachments::getFileAttachmentUrl as private getBaseFileAttachmentUrl;
+    }
+    use Concerns\HasLoadingPlaceholder;
     use Concerns\HasMaxHeight;
     use Concerns\HasMinHeight;
     use Concerns\HasPlaceholder;
@@ -483,6 +488,10 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
         ]);
 
         $this->beforeStateDehydrated(static function (RichEditor $component): void {
+            if ($component->isDisabled()) {
+                return;
+            }
+
             $component->saveFileAttachments();
         }, shouldUpdateValidatedStateAfter: true);
 
@@ -500,7 +509,7 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
                 $attachmentIds = [];
 
                 $component->getTipTapEditor()
-                    ->setContent($value)
+                    ->setContent(app(RichEditorDocumentNormalizer::class)($value))
                     ->descendants(function (object $node) use (&$attachmentIds): void {
                         if ($node->type !== 'image') {
                             return;
@@ -541,10 +550,10 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
 
         $this->rawState(
             $this->getTipTapEditor()
-                ->setContent($this->getRawState() ?? [
+                ->setContent(app(RichEditorDocumentNormalizer::class)($this->getRawState() ?? [
                     'type' => 'doc',
                     'content' => [],
-                ])
+                ]))
                 ->descendants(function (object &$node) use (&$fileAttachmentIds): void {
                     if ($node->type !== 'image') {
                         return;
@@ -581,6 +590,8 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
 
                     $node->attrs->id = $fileAttachmentIdFromAnotherRecord;
                     $node->attrs->src = $this->getFileAttachmentUrl($fileAttachmentIdFromAnotherRecord) ?? $node->attrs->src ?? null;
+
+                    $fileAttachmentIds[] = $fileAttachmentIdFromAnotherRecord;
                 })
                 ->getDocument(),
         );
@@ -630,9 +641,20 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
             return [];
         }
 
-        $attribute = $this->getName();
+        $statePath = $this->getStatePath();
 
-        $originalContent = $record->getOriginal($attribute, $record->getAttribute($attribute));
+        if (filled($modelStatePath = $this->getModelRootContainer()->getStatePath())) {
+            $statePath = (string) str($statePath)->after("{$modelStatePath}.");
+        }
+
+        $attribute = explode('.', $statePath)[0];
+        $originalState = [
+            $attribute => str_contains($statePath, '.')
+                ? $record->getOriginal($attribute)
+                : $record->getOriginal($attribute, $record->getAttribute($attribute)),
+        ];
+
+        $originalContent = Arr::get($originalState, $statePath);
 
         if (blank($originalContent)) {
             return [];
@@ -641,7 +663,7 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
         $ids = [];
 
         $this->getTipTapEditor()
-            ->setContent($originalContent)
+            ->setContent(app(RichEditorDocumentNormalizer::class)($originalContent))
             ->descendants(function (object $node) use (&$ids): void {
                 if ($node->type !== 'image') {
                     return;
@@ -792,10 +814,17 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
 
     public function getTipTapEditor(): Editor
     {
-        return RichContentRenderer::make()
+        $configuration = RichContentRenderer::make()
             ->plugins($this->getPlugins())
             ->linkProtocols($this->getLinkProtocols())
-            ->getEditor();
+            ->getTipTapPhpConfiguration();
+
+        $configuration['extensions'] = array_values(array_filter(
+            $configuration['extensions'],
+            static fn (Extension $extension): bool => ! in_array($extension::$name, ['renderedCustomBlock', 'rawHtmlMergeTag'], strict: true),
+        ));
+
+        return app(Editor::class, ['configuration' => $configuration]);
     }
 
     /**
@@ -946,6 +975,15 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
     public function getFileAttachmentProvider(): ?FileAttachmentProvider
     {
         return $this->getContentAttribute()?->getFileAttachmentProvider();
+    }
+
+    public function getFileAttachmentUrl(mixed $file): ?string
+    {
+        if ($this->getFileAttachmentUrlUsing || (! $this->getFileAttachmentProvider())) {
+            return $this->getBaseFileAttachmentUrl($file);
+        }
+
+        return $this->getDefaultFileAttachmentUrl($file);
     }
 
     public function getDefaultFileAttachmentUrl(mixed $file): ?string
@@ -1160,14 +1198,14 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
     }
 
     /**
-     * @return array<int, array{char: string, extraAttributes: array<string, mixed>, isSearchable: bool, items: array<int, array{id: string, label: string}>, noOptionsMessage: string, noSearchResultsMessage: string, searchPrompt: string, searchingMessage: string}>
+     * @return array<int, array{triggerCharacter: string, extraAttributes: array<string, mixed>, isSearchable: bool, items: array<int, array{id: string, label: string}>, noOptionsMessage: string, noSearchResultsMessage: string, searchPrompt: string, searchingMessage: string}>
      */
     public function getMentionsForJs(): array
     {
         return array_map(
             function (MentionProvider $provider): array {
                 return [
-                    'char' => $provider->getTriggerCharacter(),
+                    'triggerCharacter' => $provider->getTriggerCharacter(),
                     'extraAttributes' => $provider->getExtraAttributes(),
                     'isSearchable' => $provider->hasSearchResultsUsingCallback(),
                     'items' => $this->transformMentionItemsForJs($provider->getItems()),
@@ -1186,14 +1224,14 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
      */
     #[Exposed]
     #[Renderless]
-    public function getMentionSearchResultsForJs(?string $search = null, ?string $char = '@'): array
+    public function getMentionSearchResultsForJs(?string $search = null, ?string $triggerCharacter = '@'): array
     {
-        $char = $char ?? '@';
+        $triggerCharacter = $triggerCharacter ?? '@';
 
         $providers = $this->getMentionProviders();
 
-        $provider = collect($providers)->first(function (MentionProvider $mentionProvider) use ($char): bool {
-            return $mentionProvider->getTriggerCharacter() === $char;
+        $provider = collect($providers)->first(function (MentionProvider $mentionProvider) use ($triggerCharacter): bool {
+            return $mentionProvider->getTriggerCharacter() === $triggerCharacter;
         }) ?? ($providers[0] ?? null);
 
         if (! $provider) {
@@ -1221,8 +1259,8 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
     }
 
     /**
-     * @param  array<array{id: mixed, char: string}>  $mentions
-     * @return array<mixed, string>
+     * @param  array<array{id: mixed, triggerCharacter: string}>  $mentions
+     * @return array<string, array<string, string>>
      */
     #[Exposed]
     #[Renderless]
@@ -1231,23 +1269,19 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
         $providers = $this->getMentionProviders();
         $labels = [];
 
-        $mentionsByChar = collect($mentions)->groupBy('char');
+        $mentionsByTriggerCharacter = collect($mentions)->groupBy('triggerCharacter');
 
-        foreach ($mentionsByChar as $char => $charMentions) {
-            $provider = collect($providers)->first(function (MentionProvider $mentionProvider) use ($char): bool {
-                return $mentionProvider->getTriggerCharacter() === $char;
+        foreach ($mentionsByTriggerCharacter as $triggerCharacter => $mentionsForTriggerCharacter) {
+            $provider = collect($providers)->first(function (MentionProvider $mentionProvider) use ($triggerCharacter): bool {
+                return $mentionProvider->getTriggerCharacter() === $triggerCharacter;
             }) ?? ($providers[0] ?? null);
 
             if (! $provider) {
                 continue;
             }
 
-            $ids = $charMentions->pluck('id')->all();
-            $charLabels = $provider->getLabels($ids);
-
-            foreach ($charLabels as $id => $label) {
-                $labels[$id] = $label;
-            }
+            $ids = $mentionsForTriggerCharacter->pluck('id')->all();
+            $labels[$triggerCharacter] = $provider->getLabels($ids);
         }
 
         return $labels;
@@ -1265,10 +1299,10 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
 
         foreach ($customBlocks as $customBlock) {
             $id = $customBlock['id'] ?? null;
-            $config = $customBlock['config'] ?? [];
+            $configuration = $customBlock['config'] ?? [];
             $key = $customBlock['key'] ?? null;
 
-            if ((! is_string($id)) || (! is_array($config)) || (! is_int($key))) {
+            if ((! is_string($id)) || (! is_array($configuration)) || (! is_int($key))) {
                 continue;
             }
 
@@ -1280,9 +1314,9 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
 
             $previews[] = [
                 'key' => $key,
-                'label' => $block::getPreviewLabel($config),
-                'preview' => base64_encode($block::toPreviewHtml($config)),
-                'shouldApplyProseStylingToPreview' => $block::shouldApplyProseStylingToPreview($config),
+                'label' => $block::getPreviewLabel($configuration),
+                'preview' => base64_encode($block::toPreviewHtml($configuration)),
+                'shouldApplyProseStylingToPreview' => $block::shouldApplyProseStylingToPreview($configuration),
             ];
         }
 
@@ -1535,7 +1569,7 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
                 }
 
                 $textLength = Str::length($this->getTipTapEditor()
-                    ->setContent($value)
+                    ->setContent(app(RichEditorDocumentNormalizer::class)($value))
                     ->getText());
 
                 if ($textLength > $maxLength) {
@@ -1553,7 +1587,7 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
                 }
 
                 $textLength = Str::length($this->getTipTapEditor()
-                    ->setContent($value)
+                    ->setContent(app(RichEditorDocumentNormalizer::class)($value))
                     ->getText());
 
                 if ($textLength < $minLength) {
@@ -1571,7 +1605,7 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
                 }
 
                 $textLength = Str::length($this->getTipTapEditor()
-                    ->setContent($value)
+                    ->setContent(app(RichEditorDocumentNormalizer::class)($value))
                     ->getText());
 
                 if ($textLength !== $length) {
@@ -1619,6 +1653,8 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
             }
 
             $this->rawState($rawState);
+        } else {
+            $this->rawState(app(RichEditorDocumentNormalizer::class)($rawState));
         }
 
         return parent::callAfterStateUpdated($shouldBubbleToParents);
@@ -1722,9 +1758,9 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
         $wrapperAttributes = $this->getExtraAttributeBag()
             ->merge(['x-cloak' => true], escape: false)
             ->style(array_filter([
-                filled($minHeight) ? "--min-height: {$minHeight}" : null,
-                filled($maxHeight) ? "--max-height: {$maxHeight}" : null,
-                filled($stickyOffset) ? "--rich-editor-sticky-offset: {$stickyOffset}" : null,
+                filled($minHeight) ? ('--min-height: ' . e($minHeight)) : null,
+                filled($maxHeight) ? ('--max-height: ' . e($maxHeight)) : null,
+                filled($stickyOffset) ? ('--rich-editor-sticky-offset: ' . e($stickyOffset)) : null,
             ]))
             ->class(['fi-fo-rich-editor']);
 
@@ -1757,6 +1793,11 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
             data-rich-editor-key="<?= e($key) ?>"
             id="<?= e($id) ?>"
             role="group"
+            x-bind:inert="isLoading"
+            x-bind:aria-hidden="isLoading"
+            inert
+            aria-hidden="true"
+            class="fi-async-component-content"
             x-load
             x-load-src="<?= e(FilamentAsset::getAlpineComponentSrc('rich-editor', 'filament/forms')) ?>"
             x-data="richEditorFormComponent({
@@ -2010,7 +2051,10 @@ class RichEditor extends Field implements Contracts\CanBeLengthConstrained, HasE
             </div>
         </div>
 
-        <?php $slotHtml = ob_get_clean();
+        <?php $slotHtml = $this->wrapAsyncComponentHtml(
+            ob_get_clean(),
+            key: $livewireKey . '.' . md5(serialize([$isDisabled])),
+        );
 
         return $this->wrapEmbeddedHtml(
             $this->wrapInputHtml(

@@ -27,9 +27,8 @@ class LocationPicker extends Field
 
 It will also create a view file at `resources/views/filament/forms/components/location-picker.blade.php`.
 
-<Aside variant="info">
-    Filament form fields are **not** Livewire components. Defining public properties and methods on a form field class will not make them accessible in the Blade view.
-</Aside>
+> [!NOTE]
+> Filament form fields are **not** Livewire components. Defining public properties and methods on a form field class will not make them accessible in the Blade view.
 
 ## Binding a field to its state
 
@@ -67,9 +66,8 @@ Inside the Blade view, you may access the state of another component in the sche
 </x-dynamic-component>
 ```
 
-<Aside variant="tip">
-    Unless a form field is [reactive](../forms/overview#the-basics-of-reactivity), the Blade view will not refresh when the value of the field changes, only when the next user interaction occurs that makes a request to the server. If you need to react to changes in a field's value, it should be `live()`.
-</Aside>
+> [!TIP]
+> Unless a form field is [reactive](../forms/overview#the-basics-of-reactivity), the Blade view will not refresh when the value of the field changes, only when the next user interaction occurs that makes a request to the server. If you need to react to changes in a field's value, it should be `live()`.
 
 ## Accessing the Eloquent record in the Blade view
 
@@ -100,6 +98,8 @@ Inside the Blade view, you may access the current operation, usually `create`, `
     @endif
 </x-dynamic-component>
 ```
+
+In an [action modal schema](../actions/modals#using-the-current-operation-in-a-modal-schema), `$operation` is the full mounted action name chain, such as `edit` or `manage.edit`. Compare the exact full string, not just its suffix or the action's class.
 
 ## Accessing the current Livewire component instance in the Blade view
 
@@ -244,6 +244,25 @@ Filament provides a `$applyStateBindingModifiers()` function that you may use in
 </x-dynamic-component>
 ```
 
+## Controlling required marker announcements
+
+The required asterisk is hidden from screen readers and has a text equivalent by default. If your custom control already exposes its required state, for example through the native `required` attribute, you can omit this text to avoid repeating that information:
+
+```php
+use Filament\Forms\Components\Field;
+
+class LocationPicker extends Field
+{
+    protected string $view = 'filament.forms.components.location-picker';
+
+    protected bool $shouldRenderRequiredMarkDescription = false;
+}
+```
+
+Only suppress the text while your control exposes the required state separately. This property does not add validation or accessibility attributes to your control. You may override `shouldRenderRequiredMarkDescription()` when the decision depends on the rendered control's configuration. The wrapper also omits the text when the field already has a `getRequiredDescription()` association.
+
+Fields extending a built-in field inherit its marker-description behavior. If you replace its control markup, check whether that behavior is still appropriate. When using the field wrapper Blade component without a field instance, you can opt out using `:should-render-required-mark-description="false"`.
+
 ## Calling field methods from JavaScript
 
 You can call methods on your custom field class from JavaScript in a Blade view. For example, a location picker might call a geocoding service in PHP. Expose the method using `#[Exposed]`.
@@ -273,11 +292,10 @@ class LocationPicker extends Field
 }
 ```
 
-<Aside variant="warning">
-    Only methods marked with `#[Exposed]` can be called from JavaScript. The attribute does not authorize access to the method's data or operations. Validate client-supplied arguments and [authorize sensitive operations](../advanced/security#authorization) inside the method.
-
-    Exposed methods remain callable when the field is [disabled](overview#disabling-a-field), since read methods may still be needed to display its value. If a method changes the field's value and should respect its disabled state, check `$this->isDisabled()` before making changes.
-</Aside>
+> [!WARNING]
+> Only methods marked with `#[Exposed]` can be called from JavaScript. The attribute does not authorize access to the method's data or operations. Validate client-supplied arguments and [authorize sensitive operations](../advanced/security#authorization) inside the method.
+>
+> Exposed methods remain callable when the field is [disabled](overview#disabling-a-field), since read methods may still be needed to display its value. If a method changes the field's value and should respect its disabled state, check `$this->isDisabled()` before making changes.
 
 Arguments must be a JSON-serializable object keyed by PHP parameter name. Filament binds each call to the current field, including nested repeater instances. The returned promise resolves to the method's return value, or `null` if the component or exposed method is missing. Calls make Livewire requests and can send pending deferred edits, regardless of `live()`.
 
